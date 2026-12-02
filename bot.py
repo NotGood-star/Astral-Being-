@@ -522,4 +522,4 @@ async def prefix_purge(
 
     if target:
         lowered = target.lower().strip()
-        if lower
+        if lower 
