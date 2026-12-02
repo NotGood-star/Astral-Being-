@@ -1,8 +1,10 @@
-import asyncio
+ import asyncio
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Literal, Optional
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 PANEL_CHANNEL_ID = 1577673874919657652
@@ -250,6 +252,7 @@ class ClaimRewardPanelView(discord.ui.View):
 
 # --- BOT CLIENT ---
 intents = discord.Intents.default()
+intents.message_content = True
 intents.guilds = True
 intents.members = True
 
@@ -262,6 +265,11 @@ class QtManagerBot(commands.Bot):
     async def setup_hook(self):
         self.add_view(ClaimRewardPanelView())
         self.add_view(RewardTicketActionView())
+        try:
+            synced = await self.tree.sync()
+            print(f"Synced {len(synced)} slash commands.")
+        except Exception as err:
+            print(f"Slash sync error: {err}")
 
     async def on_ready(self):
         print(f"Logged in as {self.user} (ID: {self.user.id})")
@@ -296,6 +304,144 @@ class QtManagerBot(commands.Bot):
 bot = QtManagerBot()
 
 
+# --- PURGE COMMANDS (!purge & /purge) ---
+@bot.command(name="purge", aliases=["clear"])
+@commands.has_permissions(manage_messages=True)
+@commands.bot_has_permissions(manage_messages=True)
+async def prefix_purge(
+    ctx: commands.Context,
+    amount: int,
+    target: Optional[str] = None,
+):
+    """
+    Usage:
+    !purge 20          -> Clears last 20 messages from everyone
+    !purge 20 bots     -> Clears bot messages from last 20 messages
+    !purge 20 @User    -> Clears messages by @User from last 20 messages
+    """
+    if amount < 1 or amount > 100:
+        err_embed = discord.Embed(
+            title=f"{EMOJI_DENIED} Invalid Number",
+            description="Please choose a number between **1** and **100**.",
+            color=discord.Color.red(),
+        )
+        err_embed.set_footer(text="Qt Manager")
+        return await ctx.send(embed=err_embed, delete_after=5)
+
+    try:
+        await ctx.message.delete()
+    except discord.HTTPException:
+        pass
+
+    target_user: Optional[discord.Member] = None
+    filter_label = "Everyone"
+
+    if target:
+        lowered = target.lower().strip()
+        if lowered in {"bot", "bots"}:
+            filter_label = "Bots"
+        else:
+            try:
+                target_user = await commands.MemberConverter().convert(ctx, target)
+                filter_label = target_user.mention
+            except commands.BadArgument:
+                err_embed = discord.Embed(
+                    title=f"{EMOJI_DENIED} Invalid Filter",
+                    description="Use `!purge <number>`, `!purge <number> bots`, or `!purge <number> @user`.",
+                    color=discord.Color.red(),
+                )
+                err_embed.set_footer(text="Qt Manager")
+                return await ctx.send(embed=err_embed, delete_after=5)
+
+    def check(msg: discord.Message) -> bool:
+        if filter_label == "Bots":
+            return msg.author.bot
+        if target_user is not None:
+            return msg.author.id == target_user.id
+        return True
+
+    deleted = await ctx.channel.purge(limit=amount, check=check)
+
+    done_embed = discord.Embed(
+        title=f"{EMOJI_ACCEPTED} Messages Purged",
+        description=(
+            f"**Cleared:** `{len(deleted)}` messages\n"
+            f"**Filter:** {filter_label}\n"
+            f"**Moderator:** {ctx.author.mention}"
+        ),
+        color=discord.Color.green(),
+    )
+    done_embed.set_footer(text="Qt Manager")
+    await ctx.send(embed=done_embed, delete_after=5)
+
+
+@prefix_purge.error
+async def prefix_purge_error(ctx: commands.Context, error: commands.CommandError):
+    if isinstance(error, commands.MissingPermissions):
+        msg = "You need **Manage Messages** permission to use `!purge`."
+    elif isinstance(error, commands.BotMissingPermissions):
+        msg = "Qt Manager needs **Manage Messages** permission to clear messages."
+    elif isinstance(error, (commands.MissingRequiredArgument, commands.BadArgument)):
+        msg = "Usage: `!purge <1-100> [bots | @user]`"
+    else:
+        msg = f"`{error}`"
+
+    err_embed = discord.Embed(
+        title=f"{EMOJI_DENIED} Purge Error",
+        description=msg,
+        color=discord.Color.red(),
+    )
+    err_embed.set_footer(text="Qt Manager")
+    await ctx.send(embed=err_embed, delete_after=5)
+
+
+@bot.tree.command(name="purge", description="Clear messages by Everyone, Bots, or a specific User")
+@app_commands.describe(
+    amount="Number of messages to scan and delete (1-100)",
+    target="Choose Everyone or Bots (ignored if a specific user is selected)",
+    user="Optional: Only delete messages sent by this user",
+)
+@app_commands.default_permissions(manage_messages=True)
+async def slash_purge(
+    interaction: discord.Interaction,
+    amount: app_commands.Range[int, 1, 100],
+    target: Literal["Everyone", "Bots"] = "Everyone",
+    user: Optional[discord.Member] = None,
+):
+    if not interaction.guild.me.guild_permissions.manage_messages:
+        err_embed = discord.Embed(
+            title=f"{EMOJI_DENIED} Missing Permission",
+            description="Qt Manager needs **Manage Messages** permission to clear messages.",
+            color=discord.Color.red(),
+        )
+        err_embed.set_footer(text="Qt Manager")
+        return await interaction.response.send_message(embed=err_embed, ephemeral=True)
+
+    await interaction.response.defer(ephemeral=True)
+
+    def check(msg: discord.Message) -> bool:
+        if user is not None:
+            return msg.author.id == user.id
+        if target == "Bots":
+            return msg.author.bot
+        return True
+
+    filter_label = user.mention if user is not None else target
+    deleted = await interaction.channel.purge(limit=amount, check=check)
+
+    done_embed = discord.Embed(
+        title=f"{EMOJI_ACCEPTED} Messages Purged",
+        description=(
+            f"**Cleared:** `{len(deleted)}` messages\n"
+            f"**Filter:** {filter_label}\n"
+            f"**Moderator:** {interaction.user.mention}"
+        ),
+        color=discord.Color.green(),
+    )
+    done_embed.set_footer(text="Qt Manager")
+    await interaction.followup.send(embed=done_embed, ephemeral=True)
+
+
 async def main():
     start_web_server()
     token = os.environ.get("DISCORD_TOKEN") or os.environ.get("TOKEN")
@@ -307,4 +453,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-                              
+        
