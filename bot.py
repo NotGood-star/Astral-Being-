@@ -520,6 +520,7 @@ async def prefix_purge(
     target_user: Optional[discord.Member] = None
     filter_label = "Everyone"
 
-    if target:
+        if target:
         lowered = target.lower().strip()
-        if lower 
+        if lowered in {"bot", "bots"}:
+            filter_label = "Bots"
