@@ -6,6 +6,7 @@ import discord
 from discord.ext import commands
 
 PANEL_CHANNEL_ID = 1577673874919657652
+MIN_INVITES_TO_CLAIM = 5
 
 
 # --- RENDER KEEP-ALIVE WEB SERVER ---
@@ -65,7 +66,6 @@ class RewardTicketActionView(discord.ui.View):
             deny_embed.set_footer(text="Qt Manager")
             return await interaction.response.send_message(embed=deny_embed, ephemeral=True)
 
-        # Lock Accept & Deny buttons while keeping Close Ticket active
         for item in self.children:
             if isinstance(item, discord.ui.Button) and item.custom_id in {
                 "qt_accept_reward_ticket",
@@ -103,7 +103,6 @@ class RewardTicketActionView(discord.ui.View):
             deny_embed.set_footer(text="Qt Manager")
             return await interaction.response.send_message(embed=deny_embed, ephemeral=True)
 
-        # Lock Accept & Deny buttons while keeping Close Ticket active
         for item in self.children:
             if isinstance(item, discord.ui.Button) and item.custom_id in {
                 "qt_accept_reward_ticket",
@@ -148,6 +147,14 @@ class ClaimRewardPanelView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
+    async def _get_user_invite_count(self, guild: discord.Guild, user_id: int) -> int:
+        invites = await guild.invites()
+        return sum(
+            (inv.uses or 0)
+            for inv in invites
+            if inv.inviter and inv.inviter.id == user_id
+        )
+
     @discord.ui.button(
         label="Claim Reward",
         style=discord.ButtonStyle.success,
@@ -157,6 +164,29 @@ class ClaimRewardPanelView(discord.ui.View):
     async def claim_reward(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild
         user = interaction.user
+
+        try:
+            invite_count = await self._get_user_invite_count(guild, user.id)
+        except discord.Forbidden:
+            perm_embed = discord.Embed(
+                title=f"{EMOJI_DENIED} Missing Invite Permission",
+                description="Qt Manager needs **Manage Server** permission to check invite counts.",
+                color=discord.Color.red(),
+            )
+            perm_embed.set_footer(text="Qt Manager")
+            return await interaction.response.send_message(embed=perm_embed, ephemeral=True)
+
+        if invite_count < MIN_INVITES_TO_CLAIM:
+            req_embed = discord.Embed(
+                title=f"{EMOJI_DENIED} Not Enough Invites",
+                description=(
+                    f"You need at least **{MIN_INVITES_TO_CLAIM} invites** to claim a reward.\n"
+                    f"Your current invites: **{invite_count}/{MIN_INVITES_TO_CLAIM}**"
+                ),
+                color=discord.Color.red(),
+            )
+            req_embed.set_footer(text="Qt Manager")
+            return await interaction.response.send_message(embed=req_embed, ephemeral=True)
 
         existing = discord.utils.get(guild.text_channels, name=f"reward-{user.id}")
         if existing:
@@ -189,13 +219,14 @@ class ClaimRewardPanelView(discord.ui.View):
             name=f"reward-{user.id}",
             category=category,
             overwrites=overwrites,
-            reason=f"Reward claim ticket opened by {user}",
+            reason=f"Reward claim ticket opened by {user} ({invite_count} invites)",
         )
 
         welcome_embed = discord.Embed(
             title=f"{EMOJI_TICKET} Reward Claim Ticket",
             description=(
-                f"Welcome {user.mention}!\n\n"
+                f"Welcome {user.mention}!\n"
+                f"Verified Invites: **{invite_count}/{MIN_INVITES_TO_CLAIM}+**\n\n"
                 "Please share proof or details of your reward below, and staff will assist you shortly.\n"
                 f"{EMOJI_SERVER_OWNER} Server Owner & {EMOJI_BOT_OWNER} Bot Owner team will review your claim."
             ),
@@ -249,6 +280,7 @@ class QtManagerBot(commands.Bot):
             title=f"{EMOJI_TICKET} Claim Reward",
             description=(
                 "Won a giveaway, invite reward, or event prize?\n"
+                f"**Minimum Invites Required:** `{MIN_INVITES_TO_CLAIM} Invites`\n"
                 "Click the **Claim Reward** button below to open a private reward ticket.\n\n"
                 f"{EMOJI_SERVER_OWNER} **Server Owner** • {EMOJI_BOT_OWNER} **Bot Owner**"
             ),
@@ -275,4 +307,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-        
+                              
