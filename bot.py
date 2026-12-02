@@ -36,6 +36,30 @@ EMOJI_ACCEPTED = "<:Accept97:1577677602913648710>"
 EMOJI_DENIED = "<:deniedincorrect1:1577677601139597433>"
 
 
+def build_claim_panel_embed() -> discord.Embed:
+    embed = discord.Embed(
+        title=f"{EMOJI_TICKET} Claim Reward",
+        description=(
+            "Won a giveaway, invite reward, or event prize?\n"
+            f"**Minimum Invites Required:** `{MIN_INVITES_TO_CLAIM} Invites`\n"
+            "Click the **Claim Reward** button below to open a private reward ticket.\n\n"
+            f"{EMOJI_SERVER_OWNER} **Server Owner** • {EMOJI_BOT_OWNER} **Bot Owner**"
+        ),
+        color=discord.Color.gold(),
+    )
+    embed.set_footer(text="Qt Manager")
+    return embed
+
+
+async def get_guild_invite_totals(guild: discord.Guild) -> dict[int, int]:
+    invites = await guild.invites()
+    totals: dict[int, int] = {}
+    for inv in invites:
+        if inv.inviter:
+            totals[inv.inviter.id] = totals.get(inv.inviter.id, 0) + (inv.uses or 0)
+    return totals
+
+
 # --- TICKET ACTION VIEW (ACCEPT / DENY / CLOSE) ---
 class RewardTicketActionView(discord.ui.View):
     def __init__(self):
@@ -149,14 +173,6 @@ class ClaimRewardPanelView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    async def _get_user_invite_count(self, guild: discord.Guild, user_id: int) -> int:
-        invites = await guild.invites()
-        return sum(
-            (inv.uses or 0)
-            for inv in invites
-            if inv.inviter and inv.inviter.id == user_id
-        )
-
     @discord.ui.button(
         label="Claim Reward",
         style=discord.ButtonStyle.success,
@@ -168,7 +184,8 @@ class ClaimRewardPanelView(discord.ui.View):
         user = interaction.user
 
         try:
-            invite_count = await self._get_user_invite_count(guild, user.id)
+            totals = await get_guild_invite_totals(guild)
+            invite_count = totals.get(user.id, 0)
         except discord.Forbidden:
             perm_embed = discord.Embed(
                 title=f"{EMOJI_DENIED} Missing Invite Permission",
@@ -284,24 +301,197 @@ class QtManagerBot(commands.Bot):
                 print(f"Could not access channel {PANEL_CHANNEL_ID}: {err}")
                 return
 
-        panel_embed = discord.Embed(
-            title=f"{EMOJI_TICKET} Claim Reward",
-            description=(
-                "Won a giveaway, invite reward, or event prize?\n"
-                f"**Minimum Invites Required:** `{MIN_INVITES_TO_CLAIM} Invites`\n"
-                "Click the **Claim Reward** button below to open a private reward ticket.\n\n"
-                f"{EMOJI_SERVER_OWNER} **Server Owner** • {EMOJI_BOT_OWNER} **Bot Owner**"
-            ),
-            color=discord.Color.gold(),
-        )
-        panel_embed.set_footer(text="Qt Manager")
-
-        await channel.send(embed=panel_embed, view=ClaimRewardPanelView())
+        await channel.send(embed=build_claim_panel_embed(), view=ClaimRewardPanelView())
         self.panel_posted = True
         print(f"Posted Claim Reward panel in #{channel.name} ({PANEL_CHANNEL_ID})")
 
 
 bot = QtManagerBot()
+
+
+# --- PANEL COMMANDS (!panel & /panel) ---
+@bot.command(name="panel")
+@commands.has_permissions(manage_guild=True)
+async def prefix_panel(ctx: commands.Context, channel: Optional[discord.TextChannel] = None):
+    target_channel = channel or ctx.channel
+    await target_channel.send(embed=build_claim_panel_embed(), view=ClaimRewardPanelView())
+    if target_channel.id != ctx.channel.id:
+        done = discord.Embed(
+            title=f"{EMOJI_ACCEPTED} Panel Sent",
+            description=f"Claim Reward panel posted in {target_channel.mention}.",
+            color=discord.Color.green(),
+        )
+        done.set_footer(text="Qt Manager")
+        await ctx.send(embed=done, delete_after=5)
+
+
+@bot.tree.command(name="panel", description="Post the Claim Reward ticket panel")
+@app_commands.describe(channel="Optional channel to post the panel in (defaults to current channel)")
+@app_commands.default_permissions(manage_guild=True)
+async def slash_panel(interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None):
+    target_channel = channel or interaction.channel
+    await target_channel.send(embed=build_claim_panel_embed(), view=ClaimRewardPanelView())
+    done = discord.Embed(
+        title=f"{EMOJI_ACCEPTED} Panel Sent",
+        description=f"Claim Reward panel posted in {target_channel.mention}.",
+        color=discord.Color.green(),
+    )
+    done.set_footer(text="Qt Manager")
+    await interaction.response.send_message(embed=done, ephemeral=True)
+
+
+# --- SAY COMMANDS (!say & /say) ---
+@bot.command(name="say")
+@commands.has_permissions(manage_messages=True)
+async def prefix_say(ctx: commands.Context, *, message: str):
+    try:
+        await ctx.message.delete()
+    except discord.HTTPException:
+        pass
+
+    embed = discord.Embed(
+        description=message,
+        color=discord.Color.blurple(),
+    )
+    embed.set_footer(text="Qt Manager")
+    await ctx.send(embed=embed)
+
+
+@bot.tree.command(name="say", description="Send a message inside an embed")
+@app_commands.describe(message="The text to display inside the embed")
+@app_commands.default_permissions(manage_messages=True)
+async def slash_say(interaction: discord.Interaction, message: str):
+    embed = discord.Embed(
+        description=message,
+        color=discord.Color.blurple(),
+    )
+    embed.set_footer(text="Qt Manager")
+    await interaction.channel.send(embed=embed)
+
+    confirm = discord.Embed(
+        title=f"{EMOJI_ACCEPTED} Message Sent",
+        description="Your embed message has been posted.",
+        color=discord.Color.green(),
+    )
+    confirm.set_footer(text="Qt Manager")
+    await interaction.response.send_message(embed=confirm, ephemeral=True)
+
+
+# --- INVITE COMMANDS (!invite & /invite) ---
+@bot.command(name="invite", aliases=["invites", "inv"])
+async def prefix_invite(ctx: commands.Context, member: Optional[discord.Member] = None):
+    target = member or ctx.author
+    try:
+        totals = await get_guild_invite_totals(ctx.guild)
+    except discord.Forbidden:
+        err = discord.Embed(
+            title=f"{EMOJI_DENIED} Missing Permission",
+            description="Qt Manager needs **Manage Server** permission to view invite stats.",
+            color=discord.Color.red(),
+        )
+        err.set_footer(text="Qt Manager")
+        return await ctx.send(embed=err)
+
+    count = totals.get(target.id, 0)
+    embed = discord.Embed(
+        title=f"{EMOJI_TICKET} Invite Stats",
+        description=(
+            f"**User:** {target.mention}\n"
+            f"**Total Invites:** `{count}`\n"
+            f"**Reward Requirement:** `{count}/{MIN_INVITES_TO_CLAIM}`"
+        ),
+        color=discord.Color.gold(),
+    )
+    embed.set_footer(text="Qt Manager")
+    await ctx.send(embed=embed)
+
+
+@bot.tree.command(name="invite", description="Check a member's invite count")
+@app_commands.describe(member="Member to check invites for (defaults to you)")
+async def slash_invite(interaction: discord.Interaction, member: Optional[discord.Member] = None):
+    target = member or interaction.user
+    try:
+        totals = await get_guild_invite_totals(interaction.guild)
+    except discord.Forbidden:
+        err = discord.Embed(
+            title=f"{EMOJI_DENIED} Missing Permission",
+            description="Qt Manager needs **Manage Server** permission to view invite stats.",
+            color=discord.Color.red(),
+        )
+        err.set_footer(text="Qt Manager")
+        return await interaction.response.send_message(embed=err, ephemeral=True)
+
+    count = totals.get(target.id, 0)
+    embed = discord.Embed(
+        title=f"{EMOJI_TICKET} Invite Stats",
+        description=(
+            f"**User:** {target.mention}\n"
+            f"**Total Invites:** `{count}`\n"
+            f"**Reward Requirement:** `{count}/{MIN_INVITES_TO_CLAIM}`"
+        ),
+        color=discord.Color.gold(),
+    )
+    embed.set_footer(text="Qt Manager")
+    await interaction.response.send_message(embed=embed)
+
+
+# --- INVITE LEADERBOARD COMMANDS (!inv lb & /invlb) ---
+async def build_invite_leaderboard_embed(guild: discord.Guild) -> discord.Embed:
+    totals = await get_guild_invite_totals(guild)
+    sorted_inviters = sorted(totals.items(), key=lambda x: x[1], reverse=True)[:10]
+
+    if not sorted_inviters:
+        description = "No invite data found for this server yet."
+    else:
+        lines = []
+        for idx, (user_id, count) in enumerate(sorted_inviters, start=1):
+            member = guild.get_member(user_id)
+            mention = member.mention if member else f"<@{user_id}>"
+            lines.append(f"**#{idx}** {mention} — `{count}` invites")
+        description = "\n".join(lines)
+
+    embed = discord.Embed(
+        title=f"{EMOJI_SERVER_OWNER} {guild.name} • Invite Leaderboard",
+        description=description,
+        color=discord.Color.gold(),
+    )
+    embed.set_footer(text="Qt Manager")
+    return embed
+
+
+@bot.group(name="inv", invoke_without_command=True)
+async def inv_group(ctx: commands.Context, member: Optional[discord.Member] = None):
+    await prefix_invite(ctx, member)
+
+
+@inv_group.command(name="lb", aliases=["leaderboard", "top"])
+async def inv_lb_subcommand(ctx: commands.Context):
+    try:
+        embed = await build_invite_leaderboard_embed(ctx.guild)
+    except discord.Forbidden:
+        err = discord.Embed(
+            title=f"{EMOJI_DENIED} Missing Permission",
+            description="Qt Manager needs **Manage Server** permission to read the invite leaderboard.",
+            color=discord.Color.red(),
+        )
+        err.set_footer(text="Qt Manager")
+        return await ctx.send(embed=err)
+    await ctx.send(embed=embed)
+
+
+@bot.tree.command(name="invlb", description="Show the server's top inviters leaderboard")
+async def slash_invlb(interaction: discord.Interaction):
+    try:
+        embed = await build_invite_leaderboard_embed(interaction.guild)
+    except discord.Forbidden:
+        err = discord.Embed(
+            title=f"{EMOJI_DENIED} Missing Permission",
+            description="Qt Manager needs **Manage Server** permission to read the invite leaderboard.",
+            color=discord.Color.red(),
+        )
+        err.set_footer(text="Qt Manager")
+        return await interaction.response.send_message(embed=err, ephemeral=True)
+    await interaction.response.send_message(embed=embed)
 
 
 # --- PURGE COMMANDS (!purge & /purge) ---
@@ -313,12 +503,6 @@ async def prefix_purge(
     amount: int,
     target: Optional[str] = None,
 ):
-    """
-    Usage:
-    !purge 20          -> Clears last 20 messages from everyone
-    !purge 20 bots     -> Clears bot messages from last 20 messages
-    !purge 20 @User    -> Clears messages by @User from last 20 messages
-    """
     if amount < 1 or amount > 100:
         err_embed = discord.Embed(
             title=f"{EMOJI_DENIED} Invalid Number",
@@ -338,119 +522,4 @@ async def prefix_purge(
 
     if target:
         lowered = target.lower().strip()
-        if lowered in {"bot", "bots"}:
-            filter_label = "Bots"
-        else:
-            try:
-                target_user = await commands.MemberConverter().convert(ctx, target)
-                filter_label = target_user.mention
-            except commands.BadArgument:
-                err_embed = discord.Embed(
-                    title=f"{EMOJI_DENIED} Invalid Filter",
-                    description="Use `!purge <number>`, `!purge <number> bots`, or `!purge <number> @user`.",
-                    color=discord.Color.red(),
-                )
-                err_embed.set_footer(text="Qt Manager")
-                return await ctx.send(embed=err_embed, delete_after=5)
-
-    def check(msg: discord.Message) -> bool:
-        if filter_label == "Bots":
-            return msg.author.bot
-        if target_user is not None:
-            return msg.author.id == target_user.id
-        return True
-
-    deleted = await ctx.channel.purge(limit=amount, check=check)
-
-    done_embed = discord.Embed(
-        title=f"{EMOJI_ACCEPTED} Messages Purged",
-        description=(
-            f"**Cleared:** `{len(deleted)}` messages\n"
-            f"**Filter:** {filter_label}\n"
-            f"**Moderator:** {ctx.author.mention}"
-        ),
-        color=discord.Color.green(),
-    )
-    done_embed.set_footer(text="Qt Manager")
-    await ctx.send(embed=done_embed, delete_after=5)
-
-
-@prefix_purge.error
-async def prefix_purge_error(ctx: commands.Context, error: commands.CommandError):
-    if isinstance(error, commands.MissingPermissions):
-        msg = "You need **Manage Messages** permission to use `!purge`."
-    elif isinstance(error, commands.BotMissingPermissions):
-        msg = "Qt Manager needs **Manage Messages** permission to clear messages."
-    elif isinstance(error, (commands.MissingRequiredArgument, commands.BadArgument)):
-        msg = "Usage: `!purge <1-100> [bots | @user]`"
-    else:
-        msg = f"`{error}`"
-
-    err_embed = discord.Embed(
-        title=f"{EMOJI_DENIED} Purge Error",
-        description=msg,
-        color=discord.Color.red(),
-    )
-    err_embed.set_footer(text="Qt Manager")
-    await ctx.send(embed=err_embed, delete_after=5)
-
-
-@bot.tree.command(name="purge", description="Clear messages by Everyone, Bots, or a specific User")
-@app_commands.describe(
-    amount="Number of messages to scan and delete (1-100)",
-    target="Choose Everyone or Bots (ignored if a specific user is selected)",
-    user="Optional: Only delete messages sent by this user",
-)
-@app_commands.default_permissions(manage_messages=True)
-async def slash_purge(
-    interaction: discord.Interaction,
-    amount: app_commands.Range[int, 1, 100],
-    target: Literal["Everyone", "Bots"] = "Everyone",
-    user: Optional[discord.Member] = None,
-):
-    if not interaction.guild.me.guild_permissions.manage_messages:
-        err_embed = discord.Embed(
-            title=f"{EMOJI_DENIED} Missing Permission",
-            description="Qt Manager needs **Manage Messages** permission to clear messages.",
-            color=discord.Color.red(),
-        )
-        err_embed.set_footer(text="Qt Manager")
-        return await interaction.response.send_message(embed=err_embed, ephemeral=True)
-
-    await interaction.response.defer(ephemeral=True)
-
-    def check(msg: discord.Message) -> bool:
-        if user is not None:
-            return msg.author.id == user.id
-        if target == "Bots":
-            return msg.author.bot
-        return True
-
-    filter_label = user.mention if user is not None else target
-    deleted = await interaction.channel.purge(limit=amount, check=check)
-
-    done_embed = discord.Embed(
-        title=f"{EMOJI_ACCEPTED} Messages Purged",
-        description=(
-            f"**Cleared:** `{len(deleted)}` messages\n"
-            f"**Filter:** {filter_label}\n"
-            f"**Moderator:** {interaction.user.mention}"
-        ),
-        color=discord.Color.green(),
-    )
-    done_embed.set_footer(text="Qt Manager")
-    await interaction.followup.send(embed=done_embed, ephemeral=True)
-
-
-async def main():
-    start_web_server()
-    token = os.environ.get("DISCORD_TOKEN") or os.environ.get("TOKEN")
-    if not token:
-        raise RuntimeError("Missing DISCORD_TOKEN environment variable.")
-    async with bot:
-        await bot.start(token)
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
-        
+        if lower
