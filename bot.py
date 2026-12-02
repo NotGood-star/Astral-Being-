@@ -5,8 +5,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import discord
 from discord.ext import commands
 
+PANEL_CHANNEL_ID = 1577673874919657652
 
-# --- RENDER PORT KEEP-ALIVE SERVER ---
+
+# --- RENDER KEEP-ALIVE WEB SERVER ---
 class KeepAliveHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -23,31 +25,200 @@ def start_web_server():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
-# --- CUSTOM EMOJI REGISTRY ---
-class Emojis:
-    ARROW = "<a:CT_Diamond_Arrow:1571018824793333830>"
-    TICK = "<:verified:1569265818078945290>"
-    CROSS = "<a:Sw_white_wrong:1571024421949280316>"
-    TICKET = "<a:437007ticket:1571140935381946560>"
-    SHOP = "<:icongoldentosbook:1569265543842631780>"
-    OS = "<:co_owner:1569264188445036634>"
-    OWNER = "<:manager:1571024422079299645>"
-    COIN = "<:booster3:1569264184976482384>"
-    DAILY = "<:giftbox:1569264552808284210>"
-    LEADERBOARD = "<:Golden_Trophy:1571018824818495629>"
-    MODERATION = "<:moderator:1569264561595351172>"
-    UPDATES = "<:news:1569266865186934875>"
-    QUESTION = "<:helper:1569266738984652872>"
-    CRYPTO = "<:cryptos:1569266034966270132>"
-    MEMBER = "<:user:1569265753608425563>"
-    GIVEAWAY = "<a:bellPixel:1571024422033162290>"
-    REACTION_JOIN = "<a:money:1571018824768028682>"
-    REWARDS = "<a:Rewards:1571024422037364776>"
+# --- CUSTOM EMOJIS ---
+EMOJI_BOT_OWNER = "<:botowner:1577677566943301682>"
+EMOJI_TICKET = "<:giveawaytickets0:1577677561331323022>"
+EMOJI_SERVER_OWNER = "<:4hiroleowner:1577677568419831975>"
+EMOJI_ACCEPTED = "<:Accept97:1577677602913648710>"
+EMOJI_DENIED = "<:deniedincorrect1:1577677601139597433>"
+
+
+# --- TICKET ACTION VIEW (ACCEPT / DENY / CLOSE) ---
+class RewardTicketActionView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    def _is_staff(self, member: discord.Member) -> bool:
+        perms = member.guild_permissions
+        return perms.administrator or perms.manage_channels
+
+    def _get_claimant_mention(self, channel: discord.TextChannel) -> str:
+        if channel.name.startswith("reward-"):
+            raw_id = channel.name.removeprefix("reward-")
+            if raw_id.isdigit():
+                return f"<@{raw_id}>"
+        return "Claimant"
+
+    @discord.ui.button(
+        label="Accept",
+        style=discord.ButtonStyle.success,
+        custom_id="qt_accept_reward_ticket",
+        emoji=discord.PartialEmoji.from_str(EMOJI_ACCEPTED),
+    )
+    async def accept_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self._is_staff(interaction.user):
+            deny_embed = discord.Embed(
+                title=f"{EMOJI_DENIED} Staff Only",
+                description="Only staff members can accept or deny reward claims.",
+                color=discord.Color.red(),
+            )
+            deny_embed.set_footer(text="Qt Manager")
+            return await interaction.response.send_message(embed=deny_embed, ephemeral=True)
+
+        # Lock Accept & Deny buttons while keeping Close Ticket active
+        for item in self.children:
+            if isinstance(item, discord.ui.Button) and item.custom_id in {
+                "qt_accept_reward_ticket",
+                "qt_deny_reward_ticket",
+            }:
+                item.disabled = True
+
+        claimant = self._get_claimant_mention(interaction.channel)
+        embed = discord.Embed(
+            title=f"{EMOJI_ACCEPTED} Reward Claim Accepted",
+            description=(
+                f"{claimant}, your reward claim has been **approved**!\n\n"
+                f"{EMOJI_SERVER_OWNER} **Reviewed By:** {interaction.user.mention}"
+            ),
+            color=discord.Color.green(),
+        )
+        embed.set_footer(text="Qt Manager")
+
+        await interaction.message.edit(view=self)
+        await interaction.response.send_message(content=claimant, embed=embed)
+
+    @discord.ui.button(
+        label="Deny",
+        style=discord.ButtonStyle.secondary,
+        custom_id="qt_deny_reward_ticket",
+        emoji=discord.PartialEmoji.from_str(EMOJI_DENIED),
+    )
+    async def deny_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self._is_staff(interaction.user):
+            deny_embed = discord.Embed(
+                title=f"{EMOJI_DENIED} Staff Only",
+                description="Only staff members can accept or deny reward claims.",
+                color=discord.Color.red(),
+            )
+            deny_embed.set_footer(text="Qt Manager")
+            return await interaction.response.send_message(embed=deny_embed, ephemeral=True)
+
+        # Lock Accept & Deny buttons while keeping Close Ticket active
+        for item in self.children:
+            if isinstance(item, discord.ui.Button) and item.custom_id in {
+                "qt_accept_reward_ticket",
+                "qt_deny_reward_ticket",
+            }:
+                item.disabled = True
+
+        claimant = self._get_claimant_mention(interaction.channel)
+        embed = discord.Embed(
+            title=f"{EMOJI_DENIED} Reward Claim Denied",
+            description=(
+                f"{claimant}, your reward claim has been **denied**.\n\n"
+                f"{EMOJI_SERVER_OWNER} **Reviewed By:** {interaction.user.mention}"
+            ),
+            color=discord.Color.red(),
+        )
+        embed.set_footer(text="Qt Manager")
+
+        await interaction.message.edit(view=self)
+        await interaction.response.send_message(content=claimant, embed=embed)
+
+    @discord.ui.button(
+        label="Close Ticket",
+        style=discord.ButtonStyle.danger,
+        custom_id="qt_close_reward_ticket",
+        emoji=discord.PartialEmoji.from_str(EMOJI_DENIED),
+    )
+    async def close_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        embed = discord.Embed(
+            title=f"{EMOJI_DENIED} Closing Reward Ticket",
+            description="This ticket channel will be deleted in 5 seconds.",
+            color=discord.Color.red(),
+        )
+        embed.set_footer(text="Qt Manager")
+        await interaction.response.send_message(embed=embed)
+        await asyncio.sleep(5)
+        await interaction.channel.delete(reason="Reward ticket closed")
+
+
+# --- CLAIM REWARD PANEL VIEW ---
+class ClaimRewardPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label="Claim Reward",
+        style=discord.ButtonStyle.success,
+        custom_id="qt_claim_reward_btn",
+        emoji=discord.PartialEmoji.from_str(EMOJI_TICKET),
+    )
+    async def claim_reward(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        user = interaction.user
+
+        existing = discord.utils.get(guild.text_channels, name=f"reward-{user.id}")
+        if existing:
+            embed = discord.Embed(
+                title=f"{EMOJI_DENIED} Ticket Already Open",
+                description=f"You already have an open reward ticket: {existing.mention}",
+                color=discord.Color.orange(),
+            )
+            embed.set_footer(text="Qt Manager")
+            return await interaction.response.send_message(embed=embed, ephemeral=True)
+
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            user: discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                read_message_history=True,
+                attach_files=True,
+            ),
+            guild.me: discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                manage_channels=True,
+                read_message_history=True,
+            ),
+        }
+
+        category = interaction.channel.category
+        ticket_channel = await guild.create_text_channel(
+            name=f"reward-{user.id}",
+            category=category,
+            overwrites=overwrites,
+            reason=f"Reward claim ticket opened by {user}",
+        )
+
+        welcome_embed = discord.Embed(
+            title=f"{EMOJI_TICKET} Reward Claim Ticket",
+            description=(
+                f"Welcome {user.mention}!\n\n"
+                "Please share proof or details of your reward below, and staff will assist you shortly.\n"
+                f"{EMOJI_SERVER_OWNER} Server Owner & {EMOJI_BOT_OWNER} Bot Owner team will review your claim."
+            ),
+            color=discord.Color.gold(),
+        )
+        welcome_embed.set_footer(text="Qt Manager")
+        await ticket_channel.send(
+            content=user.mention,
+            embed=welcome_embed,
+            view=RewardTicketActionView(),
+        )
+
+        confirm_embed = discord.Embed(
+            title=f"{EMOJI_ACCEPTED} Reward Ticket Created",
+            description=f"Your reward ticket is ready: {ticket_channel.mention}",
+            color=discord.Color.green(),
+        )
+        confirm_embed.set_footer(text="Qt Manager")
+        await interaction.response.send_message(embed=confirm_embed, ephemeral=True)
 
 
 # --- BOT CLIENT ---
 intents = discord.Intents.default()
-intents.message_content = True
 intents.guilds = True
 intents.members = True
 
@@ -55,39 +226,39 @@ intents.members = True
 class QtManagerBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix="!", intents=intents, help_command=None)
-        self.custom_emojis = Emojis
-        self.db_path = "qt_manager.db"
-
-    def create_embed(
-        self,
-        title: str,
-        description: str,
-        color: discord.Color = discord.Color.blurple(),
-        footer: str = "Qt Manager • Public Discord Bot",
-    ) -> discord.Embed:
-        embed = discord.Embed(title=title, description=description, color=color)
-        embed.set_footer(text=footer)
-        return embed
+        self.panel_posted = False
 
     async def setup_hook(self):
-        if os.path.isdir("./cogs"):
-            for file in sorted(os.listdir("./cogs")):
-                if file.endswith(".py") and not file.startswith("_"):
-                    try:
-                        await self.load_extension(f"cogs.{file[:-3]}")
-                        print(f"Loaded cog: {file}")
-                    except Exception as err:
-                        print(f"Failed to load {file}: {err}")
-
-        # Sync slash commands so / commands and badges work globally
-        try:
-            synced = await self.tree.sync()
-            print(f"Synced {len(synced)} slash commands.")
-        except Exception as err:
-            print(f"Slash sync error: {err}")
+        self.add_view(ClaimRewardPanelView())
+        self.add_view(RewardTicketActionView())
 
     async def on_ready(self):
         print(f"Logged in as {self.user} (ID: {self.user.id})")
+        if self.panel_posted:
+            return
+
+        channel = self.get_channel(PANEL_CHANNEL_ID)
+        if channel is None:
+            try:
+                channel = await self.fetch_channel(PANEL_CHANNEL_ID)
+            except Exception as err:
+                print(f"Could not access channel {PANEL_CHANNEL_ID}: {err}")
+                return
+
+        panel_embed = discord.Embed(
+            title=f"{EMOJI_TICKET} Claim Reward",
+            description=(
+                "Won a giveaway, invite reward, or event prize?\n"
+                "Click the **Claim Reward** button below to open a private reward ticket.\n\n"
+                f"{EMOJI_SERVER_OWNER} **Server Owner** • {EMOJI_BOT_OWNER} **Bot Owner**"
+            ),
+            color=discord.Color.gold(),
+        )
+        panel_embed.set_footer(text="Qt Manager")
+
+        await channel.send(embed=panel_embed, view=ClaimRewardPanelView())
+        self.panel_posted = True
+        print(f"Posted Claim Reward panel in #{channel.name} ({PANEL_CHANNEL_ID})")
 
 
 bot = QtManagerBot()
@@ -104,4 +275,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-                
+        
