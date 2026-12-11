@@ -8,6 +8,13 @@ from config import TOKEN, CLIENT_ID, OWNER_IDS, DEFAULT_PREFIX, PORT, EMOJIS, TI
 from utils.embeds import CodyEmbed
 
 
+COGS_TO_LOAD = (
+    "cogs.welcome_goodbye",
+    "cogs.autorole",
+    "cogs.embeds_builder",
+)
+
+
 async def get_dynamic_prefix(bot: "CodyBot", message: discord.Message):
     if not message.guild:
         return DEFAULT_PREFIX
@@ -39,7 +46,7 @@ class CodyBot(commands.Bot):
         self.noprefix_users: set[int] = set()
         self.web_runner: web.AppRunner | None = None
 
-    async def init_storage(self):
+    async def init_tables(self):
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS guilds (
@@ -53,6 +60,27 @@ class CodyBot(commands.Bot):
                     tier INTEGER NOT NULL DEFAULT 0,
                     expires_at INTEGER,
                     no_prefix INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS guild_settings (
+                    guild_id INTEGER PRIMARY KEY,
+                    welcome_channel INTEGER,
+                    welcome_msg TEXT,
+                    welcome_enabled INTEGER NOT NULL DEFAULT 0,
+                    goodbye_channel INTEGER,
+                    goodbye_msg TEXT,
+                    goodbye_enabled INTEGER NOT NULL DEFAULT 0,
+                    autorole_ids TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS saved_embeds (
+                    guild_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    title TEXT,
+                    description TEXT,
+                    PRIMARY KEY (guild_id, name)
                 )
             """)
             await db.commit()
@@ -137,8 +165,14 @@ class CodyBot(commands.Bot):
         await site.start()
 
     async def setup_hook(self):
-        await self.init_storage()
+        await self.init_tables()
         await self.start_health_server()
+        for cog in COGS_TO_LOAD:
+            try:
+                await self.load_extension(cog)
+                print(f"Loaded cog: {cog}")
+            except Exception as exc:
+                print(f"Failed to load {cog}: {exc}")
 
     async def close(self):
         if self.web_runner:
@@ -174,6 +208,7 @@ bot = CodyBot()
 async def ping_cmd(ctx: commands.Context):
     ms = round(bot.latency * 1000)
     embed = CodyEmbed(
+        style="primary",
         title=f"{EMOJIS['announce']} Cody Latency",
         description=f"{EMOJIS['arrow_white']} Gateway Ping: **{ms}ms**",
         user=ctx.author,
@@ -223,5 +258,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-    
-                        
+        
