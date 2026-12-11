@@ -10,6 +10,7 @@ from utils.embeds import CodyEmbed
 
 COGS_TO_LOAD: tuple[str, ...] = (
     "cogs.fun",
+    "cogs.games",
 )
 
 
@@ -30,9 +31,11 @@ class CodyBot(commands.Bot):
             owner_ids=OWNER_IDS,
             application_id=int(CLIENT_ID) if CLIENT_ID.isdigit() else None,
         )
+        # In-memory state (no database)
         self.prefixes: dict[int, str] = {}
         self.user_tiers: dict[int, tuple[int, int | None]] = {}
-        self.noprefix_users: set[int] = set()
+        # user_id -> expires_at (None = infinity)
+        self.noprefix_users: dict[int, int | None] = {}
         self.web_runner: web.AppRunner | None = None
 
     def get_guild_prefix(self, guild_id: int | None) -> str:
@@ -46,27 +49,33 @@ class CodyBot(commands.Bot):
     def get_user_tier(self, user_id: int) -> int:
         tier, expires_at = self.user_tiers.get(user_id, (0, None))
         if expires_at is not None and time.time() > expires_at:
+            self.user_tiers.pop(user_id, None)
             return 0
         return tier
 
     def has_no_prefix(self, user_id: int) -> bool:
-        return user_id in self.noprefix_users or self.get_user_tier(user_id) >= 2
+        if user_id in self.noprefix_users:
+            exp = self.noprefix_users[user_id]
+            if exp is None or time.time() <= exp:
+                return True
+            self.noprefix_users.pop(user_id, None)
+        return self.get_user_tier(user_id) >= 2
 
-    def set_user_premium(
-        self,
-        user_id: int,
-        tier: int,
-        days: int | None = None,
-        no_prefix: bool | None = None,
-    ):
-        expires_at = int(time.time() + days * 86400) if days else None
-        np_enabled = no_prefix if no_prefix is not None else (tier >= 2)
+    def set_no_prefix(self, user_id: int, enabled: bool, days: int = 0):
+        if not enabled:
+            self.noprefix_users.pop(user_id, None)
+            return
+        # time = 0 means infinity (None)
+        expires_at = None if days <= 0 else int(time.time() + days * 86400)
+        self.noprefix_users[user_id] = expires_at
 
+    def set_user_premium(self, user_id: int, tier: int, days: int | None = None):
+        expires_at = None if (days is None or days <= 0) else int(time.time() + days * 86400)
         self.user_tiers[user_id] = (tier, expires_at)
-        if np_enabled:
-            self.noprefix_users.add(user_id)
+        if tier >= 2:
+            self.noprefix_users[user_id] = expires_at
         else:
-            self.noprefix_users.discard(user_id)
+            self.noprefix_users.pop(user_id, None)
 
     async def start_health_server(self):
         app = web.Application()
@@ -199,7 +208,7 @@ async def prefix_slash(interaction: discord.Interaction, new_prefix: str):
 
 
 @bot.tree.command(name="settier", description="Set a user's Cody premium tier (Owner only)")
-@app_commands.describe(user="Target user", tier="0 = Free, 1 = Cody Plus, 2 = Cody Pro", days="Optional duration in days")
+@app_commands.describe(user="Target user", tier="0 = Free, 1 = Cody Plus, 2 = Cody Pro", days="Days (0 = infinity)")
 @app_commands.choices(
     tier=[
         app_commands.Choice(name="0 - Free", value=0),
@@ -212,28 +221,36 @@ async def settier_slash(
     interaction: discord.Interaction,
     user: discord.User,
     tier: app_commands.Choice[int],
-    days: int | None = None,
+    days: int = 0,
 ):
     tier_val = tier.value
     bot.set_user_premium(user.id, tier_val, days)
-    dur = f"for **{days} days**" if days else "**permanently**"
+    dur = "**infinity**" if days <= 0 else f"for **{days} days**"
     await interaction.response.send_message(
         embed=CodyEmbed.success(f"Set **{user}** to **{TIERS[tier_val]['name']}** {dur}.", interaction.user)
     )
 
 
 @bot.tree.command(name="noprefix", description="Toggle no-prefix mode for a user (Owner only)")
-@app_commands.describe(user="Target user", enabled="True to enable, False to disable")
+@app_commands.describe(
+    user="Target user",
+    enabled="True to enable, False to disable",
+    time="Duration in days (0 = infinity)",
+)
 @app_commands.check(is_bot_owner)
-async def noprefix_slash(interaction: discord.Interaction, user: discord.User, enabled: bool):
-    tier = bot.get_user_tier(user.id)
-    bot.set_user_premium(user.id, tier, no_prefix=enabled)
-    await interaction.response.send_message(
-        embed=CodyEmbed.success(
-            f"No-Prefix **{'enabled' if enabled else 'disabled'}** for **{user}**.",
-            interaction.user,
-        )
-    )
+async def noprefix_slash(
+    interaction: discord.Interaction,
+    user: discord.User,
+    enabled: bool,
+    time: app_commands.Range[int, 0, 3650] = 0,
+):
+    bot.set_no_prefix(user.id, enabled, time)
+    if enabled:
+        dur = "**infinity**" if time <= 0 else f"for **{time} days**"
+        msg = f"No-Prefix **enabled** for **{user}** ({dur})."
+    else:
+        msg = f"No-Prefix **disabled** for **{user}**."
+    await interaction.response.send_message(embed=CodyEmbed.success(msg, interaction.user))
 
 
 @bot.tree.command(name="purge", description="Delete a number of recent messages in this channel")
@@ -295,22 +312,24 @@ async def prefix_cmd(ctx: commands.Context, new_prefix: str):
 
 @bot.command(name="settier")
 @commands.is_owner()
-async def settier_cmd(ctx: commands.Context, user: discord.User, tier: int, days: int | None = None):
+async def settier_cmd(ctx: commands.Context, user: discord.User, tier: int, days: int = 0):
     if tier not in TIERS:
         return await ctx.send(embed=CodyEmbed.error("Valid tiers: `0`, `1`, `2`.", ctx.author))
     bot.set_user_premium(user.id, tier, days)
-    dur = f"for **{days} days**" if days else "**permanently**"
+    dur = "**infinity**" if days <= 0 else f"for **{days} days**"
     await ctx.send(embed=CodyEmbed.success(f"Set **{user}** to **{TIERS[tier]['name']}** {dur}.", ctx.author))
 
 
 @bot.command(name="noprefix", aliases=["np"])
 @commands.is_owner()
-async def noprefix_cmd(ctx: commands.Context, user: discord.User, state: bool):
-    tier = bot.get_user_tier(user.id)
-    bot.set_user_premium(user.id, tier, no_prefix=state)
-    await ctx.send(
-        embed=CodyEmbed.success(f"No-Prefix **{'enabled' if state else 'disabled'}** for **{user}**.", ctx.author)
-    )
+async def noprefix_cmd(ctx: commands.Context, user: discord.User, state: bool, time: int = 0):
+    bot.set_no_prefix(user.id, state, time)
+    if state:
+        dur = "**infinity**" if time <= 0 else f"for **{time} days**"
+        msg = f"No-Prefix **enabled** for **{user}** ({dur})."
+    else:
+        msg = f"No-Prefix **disabled** for **{user}**."
+    await ctx.send(embed=CodyEmbed.success(msg, ctx.author))
 
 
 async def main():
@@ -322,4 +341,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-            
+    
