@@ -3,6 +3,7 @@ import time
 from aiohttp import web
 import aiosqlite
 import discord
+from discord import app_commands
 from discord.ext import commands
 from config import TOKEN, CLIENT_ID, OWNER_IDS, DEFAULT_PREFIX, PORT, EMOJIS, TIERS
 from utils.embeds import CodyEmbed
@@ -173,6 +174,11 @@ class CodyBot(commands.Bot):
                 print(f"Loaded cog: {cog}")
             except Exception as exc:
                 print(f"Failed to load {cog}: {exc}")
+        try:
+            await self.tree.sync()
+            print("Synced application slash commands.")
+        except Exception as exc:
+            print(f"Failed to sync slash commands: {exc}")
 
     async def close(self):
         if self.web_runner:
@@ -204,11 +210,39 @@ class CodyBot(commands.Bot):
 bot = CodyBot()
 
 
+@bot.tree.error
+async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    msg = str(error)
+    if isinstance(error, app_commands.MissingPermissions):
+        msg = "You need **Manage Messages** permission to use this command."
+    if interaction.response.is_done():
+        await interaction.followup.send(embed=CodyEmbed.error(msg, interaction.user), ephemeral=True)
+    else:
+        await interaction.response.send_message(embed=CodyEmbed.error(msg, interaction.user), ephemeral=True)
+
+
+@bot.tree.command(name="purge", description="Delete a number of recent messages in this channel")
+@app_commands.describe(amount="Number of messages to delete (1 to 100)")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def purge_slash(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 100]):
+    if not isinstance(interaction.channel, discord.TextChannel):
+        return await interaction.response.send_message(
+            embed=CodyEmbed.error("Run this inside a server text channel.", interaction.user),
+            ephemeral=True,
+        )
+
+    await interaction.response.defer(ephemeral=True)
+    deleted = await interaction.channel.purge(limit=amount)
+    await interaction.followup.send(
+        embed=CodyEmbed.success(f"Purged **{len(deleted)}** messages.", interaction.user),
+        ephemeral=True,
+    )
+
+
 @bot.command(name="ping")
 async def ping_cmd(ctx: commands.Context):
     ms = round(bot.latency * 1000)
     embed = CodyEmbed(
-        style="primary",
         title=f"{EMOJIS['announce']} Cody Latency",
         description=f"{EMOJIS['arrow_white']} Gateway Ping: **{ms}ms**",
         user=ctx.author,
@@ -258,4 +292,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-        
+            
