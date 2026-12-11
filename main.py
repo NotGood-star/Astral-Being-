@@ -9,24 +9,13 @@ from config import TOKEN, CLIENT_ID, OWNER_IDS, DEFAULT_PREFIX, PORT, EMOJIS, TI
 from utils.embeds import CodyEmbed
 
 
-COGS_TO_LOAD = (
-    "cogs.welcome_goodbye",
-    "cogs.autorole",
-    "cogs.embeds_builder",
-)
+# Only put cog paths here that exist in your repo right now
+COGS_TO_LOAD: tuple[str, ...] = ()
 
 
 async def get_dynamic_prefix(bot: "CodyBot", message: discord.Message):
-    if not message.guild:
-        return DEFAULT_PREFIX
-
-    guild_prefix = bot.prefixes.get(message.guild.id, DEFAULT_PREFIX)
-    prefixes = [guild_prefix]
-
-    if bot.has_no_prefix(message.author.id):
-        prefixes.append("")
-
-    return commands.when_mentioned_or(*prefixes)(bot, message)
+    guild_prefix = bot.get_guild_prefix(message.guild.id if message.guild else None)
+    return commands.when_mentioned_or(guild_prefix)(bot, message)
 
 
 class CodyBot(commands.Bot):
@@ -61,27 +50,6 @@ class CodyBot(commands.Bot):
                     tier INTEGER NOT NULL DEFAULT 0,
                     expires_at INTEGER,
                     no_prefix INTEGER NOT NULL DEFAULT 0
-                )
-            """)
-            await db.execute("""
-                CREATE TABLE IF NOT EXISTS guild_settings (
-                    guild_id INTEGER PRIMARY KEY,
-                    welcome_channel INTEGER,
-                    welcome_msg TEXT,
-                    welcome_enabled INTEGER NOT NULL DEFAULT 0,
-                    goodbye_channel INTEGER,
-                    goodbye_msg TEXT,
-                    goodbye_enabled INTEGER NOT NULL DEFAULT 0,
-                    autorole_ids TEXT NOT NULL DEFAULT ''
-                )
-            """)
-            await db.execute("""
-                CREATE TABLE IF NOT EXISTS saved_embeds (
-                    guild_id INTEGER NOT NULL,
-                    name TEXT NOT NULL,
-                    title TEXT,
-                    description TEXT,
-                    PRIMARY KEY (guild_id, name)
                 )
             """)
             await db.commit()
@@ -175,8 +143,8 @@ class CodyBot(commands.Bot):
             except Exception as exc:
                 print(f"Failed to load {cog}: {exc}")
         try:
-            await self.tree.sync()
-            print("Synced application slash commands.")
+            synced = await self.tree.sync()
+            print(f"Synced application slash commands ({len(synced)}).")
         except Exception as exc:
             print(f"Failed to sync slash commands: {exc}")
 
@@ -186,7 +154,30 @@ class CodyBot(commands.Bot):
         await super().close()
 
     async def on_ready(self):
-        print(f"Cody online as {self.user} (ID: {self.user.id}) on PORT {PORT}")
+        print(f"Cody online as {self.user} (ID: {self.user.id})")
+
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or not message.content:
+            return
+
+        ctx = await self.get_context(message)
+        if ctx.valid:
+            await self.invoke(ctx)
+            return
+
+        # Allow exact command name without prefix if user has No-Prefix enabled
+        if message.guild and self.has_no_prefix(message.author.id):
+            parts = message.content.strip().split()
+            if parts:
+                cmd_name = parts[0].lower()
+                cmd = self.get_command(cmd_name)
+                if cmd and cmd.name in ("ping", "prefix", "settier", "noprefix", "purge"):
+                    guild_prefix = self.get_guild_prefix(message.guild.id)
+                    synthetic = discord.Message
+                    message.content = f"{guild_prefix}{message.content.lstrip()}"
+                    ctx_np = await self.get_context(message)
+                    if ctx_np.valid:
+                        await self.invoke(ctx_np)
 
     async def on_command_error(self, ctx: commands.Context, error: commands.CommandError):
         if isinstance(error, commands.CommandNotFound):
@@ -236,6 +227,19 @@ async def purge_slash(interaction: discord.Interaction, amount: app_commands.Ran
     await interaction.followup.send(
         embed=CodyEmbed.success(f"Purged **{len(deleted)}** messages.", interaction.user),
         ephemeral=True,
+    )
+
+
+@bot.command(name="purge")
+@commands.has_permissions(manage_messages=True)
+async def purge_prefix(ctx: commands.Context, amount: int = 10):
+    if not isinstance(ctx.channel, discord.TextChannel):
+        return await ctx.send(embed=CodyEmbed.error("Run this inside a server text channel.", ctx.author))
+    clamped = max(1, min(100, amount))
+    deleted = await ctx.channel.purge(limit=clamped + 1)
+    await ctx.send(
+        embed=CodyEmbed.success(f"Purged **{max(0, len(deleted) - 1)}** messages.", ctx.author),
+        delete_after=5,
     )
 
 
@@ -292,4 +296,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-            
+        
