@@ -10,7 +10,6 @@ from utils.embeds import CodyEmbed
 
 COGS_TO_LOAD: tuple[str, ...] = (
     "cogs.fun",
-    "cogs.utility",
 )
 
 
