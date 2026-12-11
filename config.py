@@ -40,7 +40,7 @@ EMOJIS = {
     "owner":        "<:co_owner:1567575273656811532>",
     "bot_owner":    "<:whitecrown:000000000000000000>",
     "rules":        "<:IND_dbook:000000000000000000>",
-    "vip":          "<:lamhey_pookie_~1:000000000000000000>",
+    "vip":          "<a:lovelybear:1579879846069403764>",
     "clown":        "<:Face_to_Clown~1:000000000000000000>",
     "premium":      "<a:blackboost:1579879346846572701>",
     "announce":     "<:announce:1579876528207036456>",
@@ -72,7 +72,7 @@ EMOJIS = {
     "err":     "<a:Animated_Cross:1580758787587973264>",
     "bullet":  "<:Arrow_Yellow:1579876542513942700>",
     "pointer": "<a:Arrow_White:1580758514320674976>",
-    "plus":    "<:lamhey_pookie_~1:000000000000000000>",
+    "plus":    "<a:lovelybear:1579879846069403764>",
     "pro":     "<a:blackboost:1579879346846572701>",
     "orbies":  "<a:coins:1580761981626097746>",
 }
