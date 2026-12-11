@@ -165,7 +165,6 @@ class CodyBot(commands.Bot):
             await self.invoke(ctx)
             return
 
-        # Allow exact command name without prefix if user has No-Prefix enabled
         if message.guild and self.has_no_prefix(message.author.id):
             parts = message.content.strip().split()
             if parts:
@@ -173,7 +172,6 @@ class CodyBot(commands.Bot):
                 cmd = self.get_command(cmd_name)
                 if cmd and cmd.name in ("ping", "prefix", "settier", "noprefix", "purge"):
                     guild_prefix = self.get_guild_prefix(message.guild.id)
-                    synthetic = discord.Message
                     message.content = f"{guild_prefix}{message.content.lstrip()}"
                     ctx_np = await self.get_context(message)
                     if ctx_np.valid:
@@ -201,15 +199,94 @@ class CodyBot(commands.Bot):
 bot = CodyBot()
 
 
+def is_bot_owner(interaction: discord.Interaction) -> bool:
+    return interaction.user.id in OWNER_IDS
+
+
 @bot.tree.error
 async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
     msg = str(error)
     if isinstance(error, app_commands.MissingPermissions):
-        msg = "You need **Manage Messages** permission to use this command."
+        msg = "You don't have permission to use this command."
+    elif isinstance(error, app_commands.CheckFailure):
+        msg = "Only the bot owner can use this command."
     if interaction.response.is_done():
         await interaction.followup.send(embed=CodyEmbed.error(msg, interaction.user), ephemeral=True)
     else:
         await interaction.response.send_message(embed=CodyEmbed.error(msg, interaction.user), ephemeral=True)
+
+
+# --- Slash Commands ---
+
+@bot.tree.command(name="ping", description="Check Cody's gateway latency")
+async def ping_slash(interaction: discord.Interaction):
+    ms = round(bot.latency * 1000)
+    embed = CodyEmbed(
+        title=f"{EMOJIS['announce']} Cody Latency",
+        description=f"{EMOJIS['arrow_white']} Gateway Ping: **{ms}ms**",
+        user=interaction.user,
+    )
+    await interaction.response.send_message(embed=embed)
+
+
+@bot.tree.command(name="prefix", description="Set a custom command prefix for this server")
+@app_commands.describe(new_prefix="New prefix characters")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def prefix_slash(interaction: discord.Interaction, new_prefix: str):
+    if not interaction.guild:
+        return await interaction.response.send_message(
+            embed=CodyEmbed.error("Use this inside a server.", interaction.user),
+            ephemeral=True,
+        )
+    tier = bot.get_user_tier(interaction.user.id)
+    max_len = TIERS[tier]["max_prefix_len"]
+    if len(new_prefix) > max_len:
+        return await interaction.response.send_message(
+            embed=CodyEmbed.error(f"Your tier allows up to **{max_len}** characters.", interaction.user),
+            ephemeral=True,
+        )
+    await bot.set_guild_prefix(interaction.guild.id, new_prefix)
+    await interaction.response.send_message(
+        embed=CodyEmbed.success(f"Server prefix set to `{new_prefix}`", interaction.user)
+    )
+
+
+@bot.tree.command(name="settier", description="Set a user's Cody premium tier (Owner only)")
+@app_commands.describe(user="Target user", tier="0 = Free, 1 = Cody Plus, 2 = Cody Pro", days="Optional duration in days")
+@app_commands.check(is_bot_owner)
+async def settier_slash(
+    interaction: discord.Interaction,
+    user: discord.User,
+    tier: app_commands.Choice[int],
+    days: int | None = None,
+):
+    tier_val = tier.value
+    await bot.set_user_premium(user.id, tier_val, days)
+    dur = f"for **{days} days**" if days else "**permanently**"
+    await interaction.response.send_message(
+        embed=CodyEmbed.success(f"Set **{user}** to **{TIERS[tier_val]['name']}** {dur}.", interaction.user)
+    )
+
+
+@settier_slash.choices(
+    tier=[
+        app_commands.Choice(name="0 - Free", value=0),
+        app_commands.Choice(name="1 - Cody Plus", value=1),
+        app_commands.Choice(name="2 - Cody Pro", value=2),
+    ]
+)
+@bot.tree.command(name="noprefix", description="Toggle no-prefix mode for a user (Owner only)")
+@app_commands.describe(user="Target user", enabled="True to enable, False to disable")
+@app_commands.check(is_bot_owner)
+async def noprefix_slash(interaction: discord.Interaction, user: discord.User, enabled: bool):
+    tier = bot.get_user_tier(user.id)
+    await bot.set_user_premium(user.id, tier, no_prefix=enabled)
+    await interaction.response.send_message(
+        embed=CodyEmbed.success(
+            f"No-Prefix **{'enabled' if enabled else 'disabled'}** for **{user}**.",
+            interaction.user,
+        )
+    )
 
 
 @bot.tree.command(name="purge", description="Delete a number of recent messages in this channel")
@@ -229,6 +306,8 @@ async def purge_slash(interaction: discord.Interaction, amount: app_commands.Ran
         ephemeral=True,
     )
 
+
+# --- Prefix Commands ---
 
 @bot.command(name="purge")
 @commands.has_permissions(manage_messages=True)
@@ -296,4 +375,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-        
