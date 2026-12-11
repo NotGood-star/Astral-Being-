@@ -35,9 +35,68 @@ JOKES = [
 ]
 
 
+class MarryProposalView(discord.ui.View):
+    def __init__(self, cog: "Fun", proposer: discord.Member, target: discord.Member):
+        super().__init__(timeout=60)
+        self.cog = cog
+        self.proposer = proposer
+        self.target = target
+        self.decided = False
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
+    async def accept_btn(self, interaction: discord.Interaction, _button: discord.ui.Button):
+        if interaction.user.id != self.target.id:
+            return await interaction.response.send_message(
+                embed=CodyEmbed.error(f"Only {self.target.mention} can respond to this proposal!", interaction.user),
+                ephemeral=True,
+            )
+        if self.decided:
+            return
+        self.decided = True
+        self.stop()
+
+        self.cog.marriages[self.proposer.id] = self.target.id
+        self.cog.marriages[self.target.id] = self.proposer.id
+
+        embed = CodyEmbed(
+            style="gold",
+            title=f"{EMOJIS['marry']} Just Married!",
+            description=(
+                f"{EMOJIS['arrow_white']} {self.proposer.mention} {EMOJIS['marry']} {self.target.mention} are now officially married!"
+            ),
+            user=self.proposer,
+        )
+        await interaction.response.edit_message(embed=embed, view=None)
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger)
+    async def decline_btn(self, interaction: discord.Interaction, _button: discord.ui.Button):
+        if interaction.user.id != self.target.id:
+            return await interaction.response.send_message(
+                embed=CodyEmbed.error(f"Only {self.target.mention} can respond to this proposal!", interaction.user),
+                ephemeral=True,
+            )
+        if self.decided:
+            return
+        self.decided = True
+        self.stop()
+
+        embed = CodyEmbed(
+            style="gold",
+            title=f"{EMOJIS['divorce']} Proposal Declined",
+            description=(
+                f"{EMOJIS['arrow_white']} {self.target.mention} declined {self.proposer.mention}'s proposal."
+            ),
+            user=self.target,
+        )
+        await interaction.response.edit_message(embed=embed, view=None)
+
+
 class Fun(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        # In-memory social state (no database)
+        self.marriages: dict[int, int] = {}
+        self.crushes: dict[int, int] = {}
 
     # --- Embed Builders ---
 
@@ -120,6 +179,54 @@ class Fun(commands.Cog):
             user=author,
         )
 
+    def _validate_marry(self, author: discord.Member, target: discord.Member) -> tuple[bool, CodyEmbed | None]:
+        if target.bot:
+            return False, CodyEmbed.error("You cannot marry a bot.", author)
+        if target.id == author.id:
+            return False, CodyEmbed.error("You cannot marry yourself.", author)
+        if author.id in self.marriages:
+            partner_id = self.marriages[author.id]
+            return False, CodyEmbed.error(f"You are already married to <@{partner_id}>!", author)
+        if target.id in self.marriages:
+            partner_id = self.marriages[target.id]
+            return False, CodyEmbed.error(f"{target.mention} is already married to <@{partner_id}>!", author)
+        return True, None
+
+    def _do_divorce(self, author: discord.Member) -> CodyEmbed:
+        partner_id = self.marriages.pop(author.id, None)
+        if not partner_id:
+            return CodyEmbed.error("You aren't married right now.", author)
+        self.marriages.pop(partner_id, None)
+        return CodyEmbed(
+            style="gold",
+            title=f"{EMOJIS['divorce']} Divorced",
+            description=(
+                f"{EMOJIS['arrow_white']} {author.mention} {EMOJIS['divorce']} <@{partner_id}> are no longer married."
+            ),
+            user=author,
+        )
+
+    def _do_crush(self, author: discord.Member, target: discord.Member) -> CodyEmbed:
+        if target.bot:
+            return CodyEmbed.error("You cannot set a bot as your crush.", author)
+        if target.id == author.id:
+            return CodyEmbed.error("You cannot have a crush on yourself.", author)
+        self.crushes[author.id] = target.id
+        mutual = self.crushes.get(target.id) == author.id
+        extra = (
+            f"\n{EMOJIS['arrow_yellow']} It's **mutual**! {target.mention} also has a crush on you!"
+            if mutual
+            else ""
+        )
+        return CodyEmbed(
+            style="gold",
+            title=f"{EMOJIS['crush']} Crush Set",
+            description=(
+                f"{EMOJIS['arrow_white']} {author.mention} {EMOJIS['crush']} {target.mention}{extra}"
+            ),
+            user=author,
+        )
+
     # --- Slash Commands (/) ---
 
     @app_commands.command(name="eightball", description="Ask the Magic 8-Ball a question")
@@ -161,6 +268,43 @@ class Fun(commands.Cog):
     async def joke_slash(self, interaction: discord.Interaction):
         await interaction.response.send_message(embed=self._joke_embed(interaction.user))
 
+    @app_commands.command(name="marry", description="Propose marriage to another member")
+    @app_commands.describe(member="Member you want to marry")
+    async def marry_slash(self, interaction: discord.Interaction, member: discord.Member):
+        if not isinstance(interaction.user, discord.Member):
+            return
+        ok, err_embed = self._validate_marry(interaction.user, member)
+        if not ok:
+            return await interaction.response.send_message(embed=err_embed, ephemeral=True)
+
+        proposal_embed = CodyEmbed(
+            style="gold",
+            title=f"{EMOJIS['marry']} Marriage Proposal",
+            description=(
+                f"{EMOJIS['arrow_white']} {interaction.user.mention} {EMOJIS['marry']} {member.mention}\n"
+                f"{EMOJIS['arrow_yellow']} {member.mention}, do you accept?"
+            ),
+            user=interaction.user,
+        )
+        await interaction.response.send_message(
+            content=member.mention,
+            embed=proposal_embed,
+            view=MarryProposalView(self, interaction.user, member),
+        )
+
+    @app_commands.command(name="divorce", description="End your current marriage")
+    async def divorce_slash(self, interaction: discord.Interaction):
+        if not isinstance(interaction.user, discord.Member):
+            return
+        await interaction.response.send_message(embed=self._do_divorce(interaction.user))
+
+    @app_commands.command(name="crush", description="Set your crush in this server")
+    @app_commands.describe(member="Member you have a crush on")
+    async def crush_slash(self, interaction: discord.Interaction, member: discord.Member):
+        if not isinstance(interaction.user, discord.Member):
+            return
+        await interaction.response.send_message(embed=self._do_crush(interaction.user, member))
+
     # --- Prefix Commands (!) ---
 
     @commands.command(name="8ball", aliases=["eightball"])
@@ -194,7 +338,39 @@ class Fun(commands.Cog):
     async def joke_prefix(self, ctx: commands.Context):
         await ctx.send(embed=self._joke_embed(ctx.author))
 
+    @commands.command(name="marry")
+    @commands.guild_only()
+    async def marry_prefix(self, ctx: commands.Context, member: discord.Member):
+        ok, err_embed = self._validate_marry(ctx.author, member)
+        if not ok:
+            return await ctx.send(embed=err_embed)
+
+        proposal_embed = CodyEmbed(
+            style="gold",
+            title=f"{EMOJIS['marry']} Marriage Proposal",
+            description=(
+                f"{EMOJIS['arrow_white']} {ctx.author.mention} {EMOJIS['marry']} {member.mention}\n"
+                f"{EMOJIS['arrow_yellow']} {member.mention}, do you accept?"
+            ),
+            user=ctx.author,
+        )
+        await ctx.send(
+            content=member.mention,
+            embed=proposal_embed,
+            view=MarryProposalView(self, ctx.author, member),
+        )
+
+    @commands.command(name="divorce")
+    @commands.guild_only()
+    async def divorce_prefix(self, ctx: commands.Context):
+        await ctx.send(embed=self._do_divorce(ctx.author))
+
+    @commands.command(name="crush")
+    @commands.guild_only()
+    async def crush_prefix(self, ctx: commands.Context, member: discord.Member):
+        await ctx.send(embed=self._do_crush(ctx.author, member))
+
 
 async def setup(bot):
     await bot.add_cog(Fun(bot))
-    
+        
