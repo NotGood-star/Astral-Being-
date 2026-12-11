@@ -15,7 +15,6 @@ COGS_TO_LOAD: tuple[str, ...] = (
 )
 
 
-
 async def get_dynamic_prefix(bot: "CodyBot", message: discord.Message):
     guild_prefix = bot.get_guild_prefix(message.guild.id if message.guild else None)
     return commands.when_mentioned_or(guild_prefix)(bot, message)
@@ -33,7 +32,6 @@ class CodyBot(commands.Bot):
             owner_ids=OWNER_IDS,
             application_id=int(CLIENT_ID) if CLIENT_ID.isdigit() else None,
         )
-        # In-memory state (no database)
         self.prefixes: dict[int, str] = {}
         self.user_tiers: dict[int, tuple[int, int | None]] = {}
         # user_id -> expires_at (None = infinity)
@@ -67,7 +65,6 @@ class CodyBot(commands.Bot):
         if not enabled:
             self.noprefix_users.pop(user_id, None)
             return
-        # time = 0 means infinity (None)
         expires_at = None if days <= 0 else int(time.time() + days * 86400)
         self.noprefix_users[user_id] = expires_at
 
@@ -124,6 +121,7 @@ class CodyBot(commands.Bot):
             await self.invoke(ctx)
             return
 
+        # Every command works without a prefix when No-Prefix is enabled
         if message.guild and self.has_no_prefix(message.author.id):
             parts = message.content.strip().split()
             if parts:
@@ -180,6 +178,7 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 async def ping_slash(interaction: discord.Interaction):
     ms = round(bot.latency * 1000)
     embed = CodyEmbed(
+        style="gold",
         title=f"{EMOJIS['announce']} Cody Latency",
         description=f"{EMOJIS['arrow_white']} Gateway Ping: **{ms}ms**",
         user=interaction.user,
@@ -292,6 +291,7 @@ async def purge_prefix(ctx: commands.Context, amount: int = 10):
 async def ping_cmd(ctx: commands.Context):
     ms = round(bot.latency * 1000)
     embed = CodyEmbed(
+        style="gold",
         title=f"{EMOJIS['announce']} Cody Latency",
         description=f"{EMOJIS['arrow_white']} Gateway Ping: **{ms}ms**",
         user=ctx.author,
