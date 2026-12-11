@@ -15,11 +15,12 @@ OWNER_IDS: set[int] = {
 }
 
 COLORS = {
-    "primary": 0x5865F2,
-    "success": 0x00D166,
+    "primary": 0xF1C40F,  # Golden
+    "gold":    0xF1C40F,
+    "success": 0xF1C40F,  # Golden
     "error":   0xED4245,
-    "warn":    0xFEE75C,
-    "premium": 0xF47FFF,
+    "warn":    0xF39C12,
+    "premium": 0xFFD700,
 }
 
 EMOJIS = {
@@ -39,13 +40,27 @@ EMOJIS = {
     "premium":      "<a:blackboost:1579879346846572701>",
     "announce":     "<:announce:1579876528207036456>",
 
-    # Module emojis
+    # Module & Game emojis
     "coins":        "<a:coins:1580761981626097746>",
+    "game_coin":    "<a:a_1fa99:1580882200390402159>",
+    "crown":        "<:crown_1:1571412886620868719>",
     "unlock":       "<:1927unlocked:1580761985111429180>",
     "giveaway":     "<a:Giveawaya:1580761988471197710>",
     "ticket":       "<a:Tickets:1580761983341428816>",
     "welcome":      "<a:welcome:1580762526109405376>",
     "goodbye":      "<:22236_mochabye:1580762527598641184>",
+
+    # 10 Games emojis
+    "roulette":     "<a:a_1f52b:1580881981867163779>",
+    "mafia":        "<a:a_1f575:1580881992529219594>",
+    "chairs":       "<a:a_1fa91:1580882196732846120>",
+    "fastclick":    "<a:a_26a1:1580882279721603182>",
+    "fasttype":     "<a:a_2328:1580882214038540288>",
+    "guessanimal":  "<a:a_1f981:1580882111915757589>",
+    "guessname":    "<a:a_1f3f3:1580881683324870756>",
+    "guessnumber":  "<a:a_1f522:1580881963886059600>",
+    "hotpotato":    "<a:a_1f954:1580882104764342332>",
+    "scramble":     "<a:a_1f500:1580881908185964565>",
 
     # Clean aliases
     "ok":      "<a:greenver:1580239447411392614>",
