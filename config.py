@@ -25,18 +25,23 @@ COLORS = {
 
 EMOJIS = {
     # Directional arrows
-    "arrow_up":    "<:arrow_up:1079007272828678194>",
-    "arrow_right": "<:arrow_right:1555493779635568713>",
-    "arrow_left":  "<:arrow_left:1079007274124705902>",
-    "arrow_down":  "<:arrow_down:1565993833592786945>",
+    "arrow_up":     "<:arrow_up:1079007272828678194>",
+    "arrow_right":  "<:arrow_right:1555493779635568713>",
+    "arrow_left":   "<:arrow_left:1079007274124705902>",
+    "arrow_down":   "<:arrow_down:1565993833592786945>",
+    "arrow_blue":   "<:Arrow_Blue:000000000000000000>",
+    "arrow_yellow": "<:Arrow_Yellow:1579876542513942700>",
+    "arrow":        "<:ARROW:000000000000000000>",
 
     # Core brand & status emojis
-    "arrow_yellow": "<:yellowarrow:1579876542513942700>",
     "arrow_white":  "<a:Arrow_White:1580758514320674976>",
     "tick":         "<a:greenver:1580239447411392614>",
     "cross":        "<a:Animated_Cross:1580758787587973264>",
     "owner":        "<:co_owner:1567575273656811532>",
-    "vip":          "<a:VIP:1545981765359763587>",
+    "bot_owner":    "<:whitecrown:000000000000000000>",
+    "rules":        "<:IND_dbook:000000000000000000>",
+    "vip":          "<:lamhey_pookie_~1:000000000000000000>",
+    "clown":        "<:Face_to_Clown~1:000000000000000000>",
     "premium":      "<a:blackboost:1579879346846572701>",
     "announce":     "<:announce:1579876528207036456>",
 
@@ -65,9 +70,9 @@ EMOJIS = {
     # Clean aliases
     "ok":      "<a:greenver:1580239447411392614>",
     "err":     "<a:Animated_Cross:1580758787587973264>",
-    "bullet":  "<:yellowarrow:1579876542513942700>",
+    "bullet":  "<:Arrow_Yellow:1579876542513942700>",
     "pointer": "<a:Arrow_White:1580758514320674976>",
-    "plus":    "<a:VIP:1545981765359763587>",
+    "plus":    "<:lamhey_pookie_~1:000000000000000000>",
     "pro":     "<a:blackboost:1579879346846572701>",
     "orbies":  "<a:coins:1580761981626097746>",
 }
