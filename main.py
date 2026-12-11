@@ -11,7 +11,9 @@ from utils.embeds import CodyEmbed
 COGS_TO_LOAD: tuple[str, ...] = (
     "cogs.fun",
     "cogs.games",
+    "cogs.utility",
 )
+
 
 
 async def get_dynamic_prefix(bot: "CodyBot", message: discord.Message):
