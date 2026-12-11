@@ -1,7 +1,6 @@
 import asyncio
 import time
 from aiohttp import web
-import aiosqlite
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -9,11 +8,11 @@ from config import TOKEN, CLIENT_ID, OWNER_IDS, DEFAULT_PREFIX, PORT, EMOJIS, TI
 from utils.embeds import CodyEmbed
 
 
-# Only put cog paths here that exist in your repo right now
 COGS_TO_LOAD: tuple[str, ...] = (
-    "cogs.ticket",
-    "cogs.giveaway",
+    "cogs.fun",
+    "cogs.utility",
 )
+
 
 async def get_dynamic_prefix(bot: "CodyBot", message: discord.Message):
     guild_prefix = bot.get_guild_prefix(message.guild.id if message.guild else None)
@@ -32,55 +31,18 @@ class CodyBot(commands.Bot):
             owner_ids=OWNER_IDS,
             application_id=int(CLIENT_ID) if CLIENT_ID.isdigit() else None,
         )
-        self.db_path = "cody.db"
         self.prefixes: dict[int, str] = {}
         self.user_tiers: dict[int, tuple[int, int | None]] = {}
         self.noprefix_users: set[int] = set()
         self.web_runner: web.AppRunner | None = None
-
-    async def init_tables(self):
-        async with aiosqlite.connect(self.db_path) as db:
-            await db.execute("""
-                CREATE TABLE IF NOT EXISTS guilds (
-                    guild_id INTEGER PRIMARY KEY,
-                    prefix TEXT NOT NULL
-                )
-            """)
-            await db.execute("""
-                CREATE TABLE IF NOT EXISTS users (
-                    user_id INTEGER PRIMARY KEY,
-                    tier INTEGER NOT NULL DEFAULT 0,
-                    expires_at INTEGER,
-                    no_prefix INTEGER NOT NULL DEFAULT 0
-                )
-            """)
-            await db.commit()
-
-            async with db.execute("SELECT guild_id, prefix FROM guilds") as cur:
-                async for gid, prefix in cur:
-                    self.prefixes[int(gid)] = prefix
-
-            async with db.execute("SELECT user_id, tier, expires_at, no_prefix FROM users") as cur:
-                async for uid, tier, exp, np in cur:
-                    uid_int = int(uid)
-                    self.user_tiers[uid_int] = (int(tier), exp)
-                    if np:
-                        self.noprefix_users.add(uid_int)
 
     def get_guild_prefix(self, guild_id: int | None) -> str:
         if not guild_id:
             return DEFAULT_PREFIX
         return self.prefixes.get(guild_id, DEFAULT_PREFIX)
 
-    async def set_guild_prefix(self, guild_id: int, prefix: str):
+    def set_guild_prefix(self, guild_id: int, prefix: str):
         self.prefixes[guild_id] = prefix
-        async with aiosqlite.connect(self.db_path) as db:
-            await db.execute(
-                "INSERT INTO guilds (guild_id, prefix) VALUES (?, ?) "
-                "ON CONFLICT(guild_id) DO UPDATE SET prefix = excluded.prefix",
-                (guild_id, prefix),
-            )
-            await db.commit()
 
     def get_user_tier(self, user_id: int) -> int:
         tier, expires_at = self.user_tiers.get(user_id, (0, None))
@@ -91,7 +53,7 @@ class CodyBot(commands.Bot):
     def has_no_prefix(self, user_id: int) -> bool:
         return user_id in self.noprefix_users or self.get_user_tier(user_id) >= 2
 
-    async def set_user_premium(
+    def set_user_premium(
         self,
         user_id: int,
         tier: int,
@@ -106,20 +68,6 @@ class CodyBot(commands.Bot):
             self.noprefix_users.add(user_id)
         else:
             self.noprefix_users.discard(user_id)
-
-        async with aiosqlite.connect(self.db_path) as db:
-            await db.execute(
-                """
-                INSERT INTO users (user_id, tier, expires_at, no_prefix)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET
-                    tier = excluded.tier,
-                    expires_at = excluded.expires_at,
-                    no_prefix = excluded.no_prefix
-                """,
-                (user_id, tier, expires_at, 1 if np_enabled else 0),
-            )
-            await db.commit()
 
     async def start_health_server(self):
         app = web.Application()
@@ -136,7 +84,6 @@ class CodyBot(commands.Bot):
         await site.start()
 
     async def setup_hook(self):
-        await self.init_tables()
         await self.start_health_server()
         for cog in COGS_TO_LOAD:
             try:
@@ -170,9 +117,8 @@ class CodyBot(commands.Bot):
         if message.guild and self.has_no_prefix(message.author.id):
             parts = message.content.strip().split()
             if parts:
-                cmd_name = parts[0].lower()
-                cmd = self.get_command(cmd_name)
-                if cmd and cmd.name in ("ping", "prefix", "settier", "noprefix", "purge"):
+                cmd = self.get_command(parts[0].lower())
+                if cmd:
                     guild_prefix = self.get_guild_prefix(message.guild.id)
                     message.content = f"{guild_prefix}{message.content.lstrip()}"
                     ctx_np = await self.get_context(message)
@@ -247,7 +193,7 @@ async def prefix_slash(interaction: discord.Interaction, new_prefix: str):
             embed=CodyEmbed.error(f"Your tier allows up to **{max_len}** characters.", interaction.user),
             ephemeral=True,
         )
-    await bot.set_guild_prefix(interaction.guild.id, new_prefix)
+    bot.set_guild_prefix(interaction.guild.id, new_prefix)
     await interaction.response.send_message(
         embed=CodyEmbed.success(f"Server prefix set to `{new_prefix}`", interaction.user)
     )
@@ -255,6 +201,13 @@ async def prefix_slash(interaction: discord.Interaction, new_prefix: str):
 
 @bot.tree.command(name="settier", description="Set a user's Cody premium tier (Owner only)")
 @app_commands.describe(user="Target user", tier="0 = Free, 1 = Cody Plus, 2 = Cody Pro", days="Optional duration in days")
+@app_commands.choices(
+    tier=[
+        app_commands.Choice(name="0 - Free", value=0),
+        app_commands.Choice(name="1 - Cody Plus", value=1),
+        app_commands.Choice(name="2 - Cody Pro", value=2),
+    ]
+)
 @app_commands.check(is_bot_owner)
 async def settier_slash(
     interaction: discord.Interaction,
@@ -263,26 +216,19 @@ async def settier_slash(
     days: int | None = None,
 ):
     tier_val = tier.value
-    await bot.set_user_premium(user.id, tier_val, days)
+    bot.set_user_premium(user.id, tier_val, days)
     dur = f"for **{days} days**" if days else "**permanently**"
     await interaction.response.send_message(
         embed=CodyEmbed.success(f"Set **{user}** to **{TIERS[tier_val]['name']}** {dur}.", interaction.user)
     )
 
 
-@settier_slash.choices(
-    tier=[
-        app_commands.Choice(name="0 - Free", value=0),
-        app_commands.Choice(name="1 - Cody Plus", value=1),
-        app_commands.Choice(name="2 - Cody Pro", value=2),
-    ]
-)
 @bot.tree.command(name="noprefix", description="Toggle no-prefix mode for a user (Owner only)")
 @app_commands.describe(user="Target user", enabled="True to enable, False to disable")
 @app_commands.check(is_bot_owner)
 async def noprefix_slash(interaction: discord.Interaction, user: discord.User, enabled: bool):
     tier = bot.get_user_tier(user.id)
-    await bot.set_user_premium(user.id, tier, no_prefix=enabled)
+    bot.set_user_premium(user.id, tier, no_prefix=enabled)
     await interaction.response.send_message(
         embed=CodyEmbed.success(
             f"No-Prefix **{'enabled' if enabled else 'disabled'}** for **{user}**.",
@@ -344,7 +290,7 @@ async def prefix_cmd(ctx: commands.Context, new_prefix: str):
         return await ctx.send(
             embed=CodyEmbed.error(f"Your tier allows up to **{max_len}** characters.", ctx.author)
         )
-    await bot.set_guild_prefix(ctx.guild.id, new_prefix)
+    bot.set_guild_prefix(ctx.guild.id, new_prefix)
     await ctx.send(embed=CodyEmbed.success(f"Server prefix set to `{new_prefix}`", ctx.author))
 
 
@@ -353,7 +299,7 @@ async def prefix_cmd(ctx: commands.Context, new_prefix: str):
 async def settier_cmd(ctx: commands.Context, user: discord.User, tier: int, days: int | None = None):
     if tier not in TIERS:
         return await ctx.send(embed=CodyEmbed.error("Valid tiers: `0`, `1`, `2`.", ctx.author))
-    await bot.set_user_premium(user.id, tier, days)
+    bot.set_user_premium(user.id, tier, days)
     dur = f"for **{days} days**" if days else "**permanently**"
     await ctx.send(embed=CodyEmbed.success(f"Set **{user}** to **{TIERS[tier]['name']}** {dur}.", ctx.author))
 
@@ -362,7 +308,7 @@ async def settier_cmd(ctx: commands.Context, user: discord.User, tier: int, days
 @commands.is_owner()
 async def noprefix_cmd(ctx: commands.Context, user: discord.User, state: bool):
     tier = bot.get_user_tier(user.id)
-    await bot.set_user_premium(user.id, tier, no_prefix=state)
+    bot.set_user_premium(user.id, tier, no_prefix=state)
     await ctx.send(
         embed=CodyEmbed.success(f"No-Prefix **{'enabled' if state else 'disabled'}** for **{user}**.", ctx.author)
     )
@@ -377,3 +323,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+            
