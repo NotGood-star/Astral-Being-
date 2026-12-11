@@ -10,8 +10,10 @@ from utils.embeds import CodyEmbed
 
 
 # Only put cog paths here that exist in your repo right now
-COGS_TO_LOAD: tuple[str, ...] = ()
-
+COGS_TO_LOAD: tuple[str, ...] = (
+    "cogs.ticket",
+    "cogs.giveaway",
+)
 
 async def get_dynamic_prefix(bot: "CodyBot", message: discord.Message):
     guild_prefix = bot.get_guild_prefix(message.guild.id if message.guild else None)
