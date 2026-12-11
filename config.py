@@ -82,3 +82,8 @@ TIERS = {
     1: {"name": "Cody Plus", "badge": EMOJIS["plus"],   "no_prefix": False, "max_prefix_len": 5},
     2: {"name": "Cody Pro",  "badge": EMOJIS["pro"],    "no_prefix": True,  "max_prefix_len": 10},
 }
+
+    # Social & relationship emojis
+    "marry":        "<a:lifeline_teasing_rashu:1580239455481106564>",
+    "divorce":      "<:broken_heart:1580212781292982406>",
+    "crush":        "<a:miruscatlove:1580570211604635818>",
