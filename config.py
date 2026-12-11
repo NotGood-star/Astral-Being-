@@ -45,6 +45,11 @@ EMOJIS = {
     "premium":      "<a:blackboost:1579879346846572701>",
     "announce":     "<:announce:1579876528207036456>",
 
+    # Social & relationship emojis
+    "marry":        "<a:lifeline_teasing_rashu:1580239455481106564>",
+    "divorce":      "<:broken_heart:1580212781292982406>",
+    "crush":        "<a:miruscatlove:1580570211604635818>",
+
     # Module & Game emojis
     "coins":        "<a:coins:1580761981626097746>",
     "game_coin":    "<a:a_1fa99:1580882200390402159>",
@@ -82,8 +87,3 @@ TIERS = {
     1: {"name": "Cody Plus", "badge": EMOJIS["plus"],   "no_prefix": False, "max_prefix_len": 5},
     2: {"name": "Cody Pro",  "badge": EMOJIS["pro"],    "no_prefix": True,  "max_prefix_len": 10},
 }
-
-    # Social & relationship emojis
-    "marry":        "<a:lifeline_teasing_rashu:1580239455481106564>",
-    "divorce":      "<:broken_heart:1580212781292982406>",
-    "crush":        "<a:miruscatlove:1580570211604635818>",
