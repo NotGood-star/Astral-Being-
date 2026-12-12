@@ -90,19 +90,23 @@ class CodyBot(commands.Bot):
         site = web.TCPSite(self.web_runner, "0.0.0.0", PORT)
         await site.start()
 
-    async def setup_hook(self):
+        async def setup_hook(self):
+        import traceback
+
         await self.start_health_server()
         for cog in COGS_TO_LOAD:
             try:
                 await self.load_extension(cog)
                 print(f"Loaded cog: {cog}")
-            except Exception as exc:
-                print(f"Failed to load {cog}: {exc}")
+            except Exception:
+                print(f"Failed to load {cog}:")
+                traceback.print_exc()
         try:
             synced = await self.tree.sync()
             print(f"Synced application slash commands ({len(synced)}).")
-        except Exception as exc:
-            print(f"Failed to sync slash commands: {exc}")
+        except Exception:
+            print("Failed to sync slash commands:")
+            traceback.print_exc()
 
     async def close(self):
         if self.web_runner:
