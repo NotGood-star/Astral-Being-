@@ -74,7 +74,7 @@ EMOJIS = {
     "fasttype":     "<:FastTyper:1581115476346536117>",
     "guessanimal":  "<:Animals:1581115124121342043>",
     "guessname":    "<:Flag:1581115129972662283>",
-    "guessnumber":  "<:GTN:1581115127326056560>",
+    "guessnumber":  "<:GTN:1581115127326056560",
     "hotpotato":    "<:Potato:1581114228993957928>",
     "scramble":     "<:Scramble:1581116163109421106>",
 
