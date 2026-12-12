@@ -1,4 +1,5 @@
 import os
+import re
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -51,13 +52,16 @@ EMOJIS = {
     "divorce":      "<:broken_heart:1580212781292982406>",
     "crush":        "<a:miruscatlove:1580570211604635818>",
 
-    # Module & Game emojis
+    # Module & Game emojis (both lowercase keys and exact app emoji names)
     "coins":        "<a:coins:1580761981626097746>",
     "game_coin":    "<:Coin:1581115664645488753>",
+    "Coin":         "<:Coin:1581115664645488753>",
     "trophy":       "<:Trophy:1581115823626387707>",
+    "Trophy":       "<:Trophy:1581115823626387707>",
     "prize":        "<a:EventPing:1581101175405543434>",
     "chat":         "<a:ANIMATEDCHATTING:1581101198277218374>",
     "crown":        "<:Crown:1581116420522123334>",
+    "Crown":        "<:Crown:1581116420522123334>",
     "games":        "<a:games:1581103860158701780>",
     "dot":          "<a:dot:1581103854014046218>",
     "unlock":       "<:1927unlocked:1580761985111429180>",
@@ -66,30 +70,10 @@ EMOJIS = {
     "welcome":      "<a:welcome:1580762526109405376>",
     "goodbye":      "<:22236_mochabye:1580762527598641184>",
 
-    # 10 Games emojis
+    # 10 Games emojis (both game keys and exact app emoji names)
     "roulette":     "<:Pepe_Gun:1581113452032819240>",
+    "Pepe_Gun":     "<:Pepe_Gun:1581113452032819240>",
     "mafia":        "<:Mafia:1581114226171453640>",
-    "chairs":       "<:Pepe_Chair:1581113108531908648>",
-    "fastclick":    "<:Click:1581115133399146557>",
-    "fasttype":     "<:FastTyper:1581115476346536117>",
-    "guessanimal":  "<:Animals:1581115124121342043>",
-    "guessname":    "<:Flag:1581115129972662283>",
-    "guessnumber":  "<:GTN:1581115127326056560>",
-    "hotpotato":    "<:Potato:1581114228993957928>",
-    "scramble":     "<:Scramble:1581116163109421106>",
-
-    # Clean aliases
-    "ok":      "<a:tick:1580986065362362469>",
-    "err":     "<a:Animated_Cross:1580758787587973264>",
-    "bullet":  "<:Arrow_Yellow:1579876542513942700>",
-    "pointer": "<a:Arrow_White:1580758514320674976>",
-    "plus":    "<a:lovelybear:1579879846069403764>",
-    "pro":     "<a:blackboost:1579879346846572701>",
-    "orbies":  "<a:coins:1580761981626097746>",
-}
-
-TIERS = {
-    0: {"name": "Free",      "badge": EMOJIS["bullet"], "no_prefix": False, "max_prefix_len": 3},
-    1: {"name": "Cody Plus", "badge": EMOJIS["plus"],   "no_prefix": False, "max_prefix_len": 5},
-    2: {"name": "Cody Pro",  "badge": EMOJIS["pro"],    "no_prefix": True,  "max_prefix_len": 10},
-}
+    "Mafia":        "<:Mafia:1581114226171453640>",
+    "chairs":       "<:Pepe
+    
