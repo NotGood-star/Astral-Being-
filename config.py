@@ -53,10 +53,13 @@ EMOJIS = {
 
     # Module & Game emojis
     "coins":        "<a:coins:1580761981626097746>",
-    "game_coin":    "<a:a_1fa99:1580882200390402159>",
+    "game_coin":    "<:Coin:1581115664645488753>",
+    "trophy":       "<:Trophy:1581115823626387707>",
     "prize":        "<a:EventPing:1581101175405543434>",
     "chat":         "<a:ANIMATEDCHATTING:1581101198277218374>",
-    "crown":        "<:crown_1:1571412886620868719>",
+    "crown":        "<:Crown:1581116420522123334>",
+    "games":        "<a:games:1581103860158701780>",
+    "dot":          "<a:dot:1581103854014046218>",
     "unlock":       "<:1927unlocked:1580761985111429180>",
     "giveaway":     "<a:Giveawaya:1580761988471197710>",
     "ticket":       "<a:Tickets:1580761983341428816>",
@@ -64,19 +67,17 @@ EMOJIS = {
     "goodbye":      "<:22236_mochabye:1580762527598641184>",
 
     # 10 Games emojis
-    "roulette":     "<a:a_1f52b:1580881981867163779>",
-    "mafia":        "<a:a_1f575:1580881992529219594>",
-    "chairs":       "<a:a_1fa91:1580882196732846120>",
-    "fastclick":    "<a:a_26a1:1580882279721603182>",
-    "fasttype":     "<a:a_2328:1580882214038540288>",
-    "guessanimal":  "<a:a_1f981:1580882111915757589>",
-    "guessname":    "<a:a_1f3f3:1580881683324870756>",
-    "guessnumber":  "<a:a_1f522:1580881963886059600>",
-    "hotpotato":    "<a:a_1f954:1580882104764342332>",
-    "scramble":     "<a:a_1f500:1580881908185964565>",
-    "games":        "<a:games:1581103860158701780>",
-    "dot":          "<a:dot:1581103854014046218>",
-    
+    "roulette":     "<:Pepe_Gun:1581113452032819240>",
+    "mafia":        "<:Mafia:1581114226171453640>",
+    "chairs":       "<:Pepe_Chair:1581113108531908648>",
+    "fastclick":    "<:Click:1581115133399146557>",
+    "fasttype":     "<:FastTyper:1581115476346536117>",
+    "guessanimal":  "<:Animals:1581115124121342043>",
+    "guessname":    "<:Flag:1581115129972662283>",
+    "guessnumber":  "<:GTN:1581115127326056560>",
+    "hotpotato":    "<:Potato:1581114228993957928>",
+    "scramble":     "<:Scramble:1581116163109421106>",
+
     # Clean aliases
     "ok":      "<a:tick:1580986065362362469>",
     "err":     "<a:Animated_Cross:1580758787587973264>",
