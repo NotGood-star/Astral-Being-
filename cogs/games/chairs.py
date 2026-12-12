@@ -7,80 +7,132 @@ from .base import GamesManager
 
 
 class GrabChairView(discord.ui.View):
-    def __init__(self, alive: list[discord.Member], seats: int):
+    def __init__(self, remaining_ids: set[int], seats_available: int):
         super().__init__(timeout=10)
-        self.alive_ids = {m.id for m in alive}
-        self.seats = seats
-        self.seated: list[discord.Member] = []
+        self.remaining_ids = remaining_ids
+        self.seats_available = seats_available
+        self.claimed_ids: list[int] = []
+        self.closed = False
 
-    @discord.ui.button(label="Grab Chair!", style=discord.ButtonStyle.success)
-    async def grab(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        if interaction.user.id not in self.alive_ids:
+    @discord.ui.button(label="Grab a Chair!", style=discord.ButtonStyle.success)
+    async def grab_chair(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.closed:
             return await interaction.response.send_message(
-                embed=CodyEmbed.error("You are not in this round!", interaction.user),
+                embed=CodyEmbed.error("The music round already ended!", interaction.user),
                 ephemeral=True,
             )
-        if any(m.id == interaction.user.id for m in self.seated):
+        if interaction.user.id not in self.remaining_ids:
+            return await interaction.response.send_message(
+                embed=CodyEmbed.error("You aren't in this round!", interaction.user),
+                ephemeral=True,
+            )
+        if interaction.user.id in self.claimed_ids:
             return await interaction.response.send_message(
                 embed=CodyEmbed.warn("You already grabbed a chair!", interaction.user),
                 ephemeral=True,
             )
-        if len(self.seated) >= self.seats:
+        if len(self.claimed_ids) >= self.seats_available:
             return await interaction.response.send_message(
-                embed=CodyEmbed.error("All chairs are taken!", interaction.user),
+                embed=CodyEmbed.error("All chairs are already taken!", interaction.user),
                 ephemeral=True,
             )
-        self.seated.append(interaction.user)
+
+        self.claimed_ids.append(interaction.user.id)
+        left = self.seats_available - len(self.claimed_ids)
         await interaction.response.send_message(
-            embed=CodyEmbed.success(f"Seat **#{len(self.seated)}/{self.seats}** secured!", interaction.user),
+            embed=CodyEmbed.success(
+                f"{EMOJIS['chairs']} You grabbed a chair! (**{left}** left)",
+                interaction.user,
+            ),
             ephemeral=True,
         )
-        if len(self.seated) >= self.seats:
+        if len(self.claimed_ids) >= self.seats_available:
+            self.closed = True
             self.stop()
 
 
 async def run_chairs(manager: GamesManager, channel: discord.TextChannel, players: list[discord.Member]):
     alive = list(players)
+    round_num = 0
+
     while len(alive) > 1:
+        round_num += 1
         seats = len(alive) - 1
+        alive_ids = {m.id for m in alive}
+        member_map = {m.id: m for m in alive}
+
         await channel.send(
             embed=CodyEmbed(
                 style="gold",
-                title=f"{EMOJIS['chairs']} Musical Chairs",
-                description=f"{EMOJIS['arrow_white']} Music is playing... (`{seats}` chairs available)",
+                title=f"{EMOJIS['chairs']} Musical Chairs — Round {round_num}",
+                description=(
+                    f"{EMOJIS['dot']} Music is playing for **{len(alive)}** players...\n"
+                    f"{EMOJIS['dot']} There will be **{seats}** chair(s) when the music stops!"
+                ),
             )
         )
-        await asyncio.sleep(random.uniform(2.5, 5.5))
-        view = GrabChairView(alive, seats)
-        msg = await channel.send(
+        await asyncio.sleep(random.uniform(2.5, 4.5))
+
+        view = GrabChairView(alive_ids, seats)
+        stop_msg = await channel.send(
             embed=CodyEmbed(
                 style="gold",
-                title=f"{EMOJIS['chairs']} MUSIC STOPPED!",
-                description=f"{EMOJIS['arrow_white']} Grab one of the **{seats}** chairs now!",
+                title=f"{EMOJIS['chairs']} MUSIC STOPPED! Grab a Chair!",
+                description=(
+                    f"{EMOJIS['arrow_right']} Click **Grab a Chair!** now!\n"
+                    f"{EMOJIS['dot']} Available chairs: **{seats}**"
+                ),
             ),
             view=view,
         )
-        await view.wait()
-        await msg.edit(view=None)
 
-        seated_ids = {m.id for m in view.seated}
-        if not seated_ids:
-            eliminated = random.choice(alive)
-            alive.remove(eliminated)
+        while not view.closed and not view.is_finished():
+            await asyncio.sleep(0.25)
+            if view.is_finished():
+                break
+
+        view.closed = True
+        for child in view.children:
+            if isinstance(child, discord.ui.Button):
+                child.disabled = True
+        try:
+            await stop_msg.edit(view=view)
+        except discord.HTTPException:
+            pass
+
+        unclaimed_ids = [uid for uid in alive_ids if uid not in view.claimed_ids]
+        if unclaimed_ids:
+            eliminated_id = random.choice(unclaimed_ids)
         else:
-            not_seated = [m for m in alive if m.id not in seated_ids]
-            eliminated = not_seated[0] if not_seated else alive[-1]
-            alive = [m for m in alive if m.id != eliminated.id]
+            eliminated_id = alive[-1].id
 
-        await channel.send(embed=CodyEmbed.warn(f"{eliminated.mention} missed a chair and is out!"))
-        await asyncio.sleep(1.2)
+        eliminated_member = member_map[eliminated_id]
+        alive = [m for m in alive if m.id != eliminated_id]
 
-    reward = manager.award_coins(alive, 55)
+        await channel.send(
+            embed=CodyEmbed(
+                style="warn",
+                title=f"{EMOJIS['chairs']} Round {round_num} Elimination",
+                description=(
+                    f"{EMOJIS['cross']} {eliminated_member.mention} didn't get a chair in time and is out!\n"
+                    f"{EMOJIS['dot']} Remaining players: **{len(alive)}**"
+                ),
+            )
+        )
+        await asyncio.sleep(2.0)
+
+    winner = alive[0]
+    reward = 25
+    manager.award_coins(winner.id, reward)
     await channel.send(
         embed=CodyEmbed(
             style="gold",
-            title=f"{EMOJIS['chairs']} Musical Chairs Winner!",
-            description=f"{EMOJIS['tick']} {reward}",
+            title=f"{EMOJIS['trophy']} Musical Chairs Winner!",
+            description=(
+                f"{EMOJIS['crown']} {winner.mention} won **Musical Chairs**!\n"
+                f"{EMOJIS['prize']} Earned **+{reward}** {EMOJIS['game_coin']} coins!"
+            ),
+            user=winner,
         )
     )
 
@@ -91,7 +143,7 @@ def register(manager: GamesManager):
         name="Musical Chairs",
         emoji=EMOJIS["chairs"],
         min_players=3,
-        desc="Music plays, then stops — grab a chair! There's always one chair too few.",
+        description="Music plays, then stops — grab a chair! There's always one chair too few.",
         runner=run_chairs,
-    )
-      
+        )
+            
