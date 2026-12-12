@@ -1,5 +1,6 @@
 import asyncio
 import time
+import traceback
 from aiohttp import web
 import discord
 from discord import app_commands
@@ -32,6 +33,7 @@ class CodyBot(commands.Bot):
             owner_ids=OWNER_IDS,
             application_id=int(CLIENT_ID) if CLIENT_ID.isdigit() else None,
         )
+        # In-memory state (no database)
         self.prefixes: dict[int, str] = {}
         self.user_tiers: dict[int, tuple[int, int | None]] = {}
         # user_id -> expires_at (None = infinity)
@@ -90,9 +92,7 @@ class CodyBot(commands.Bot):
         site = web.TCPSite(self.web_runner, "0.0.0.0", PORT)
         await site.start()
 
-        async def setup_hook(self):
-        import traceback
-
+    async def setup_hook(self):
         await self.start_health_server()
         for cog in COGS_TO_LOAD:
             try:
@@ -125,7 +125,6 @@ class CodyBot(commands.Bot):
             await self.invoke(ctx)
             return
 
-        # Every command works without a prefix when No-Prefix is enabled
         if message.guild and self.has_no_prefix(message.author.id):
             parts = message.content.strip().split()
             if parts:
@@ -347,4 +346,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-    
+        
