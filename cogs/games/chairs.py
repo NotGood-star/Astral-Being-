@@ -143,6 +143,7 @@ def register(manager: GamesManager):
         name="Musical Chairs",
         emoji=EMOJIS["chairs"],
         min_players=3,
+        desc="Music plays, then stops — grab a chair! There's always one chair too few.",
         runner=run_chairs,
-    )
+            )
     
