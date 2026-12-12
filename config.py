@@ -35,7 +35,8 @@ EMOJIS = {
 
     # Core brand & status emojis
     "arrow_white":  "<a:Arrow_White:1580758514320674976>",
-    "tick":         "<a:greenver:1580239447411392614>",
+    "tick":         "<a:tick:1580986065362362469>",
+    "greenver":     "<a:greenver:1580239447411392614>",
     "cross":        "<a:Animated_Cross:1580758787587973264>",
     "owner":        "<:co_owner:1567575273656811532>",
     "bot_owner":    "<:whitecrown:000000000000000000>",
@@ -53,6 +54,8 @@ EMOJIS = {
     # Module & Game emojis
     "coins":        "<a:coins:1580761981626097746>",
     "game_coin":    "<a:a_1fa99:1580882200390402159>",
+    "prize":        "<a:EventPing:1581101175405543434>",
+    "chat":         "<a:ANIMATEDCHATTING:1581101198277218374>",
     "crown":        "<:crown_1:1571412886620868719>",
     "unlock":       "<:1927unlocked:1580761985111429180>",
     "giveaway":     "<a:Giveawaya:1580761988471197710>",
@@ -73,7 +76,7 @@ EMOJIS = {
     "scramble":     "<a:a_1f500:1580881908185964565>",
 
     # Clean aliases
-    "ok":      "<a:greenver:1580239447411392614>",
+    "ok":      "<a:tick:1580986065362362469>",
     "err":     "<a:Animated_Cross:1580758787587973264>",
     "bullet":  "<:Arrow_Yellow:1579876542513942700>",
     "pointer": "<a:Arrow_White:1580758514320674976>",
