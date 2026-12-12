@@ -42,10 +42,17 @@ class GameSelect(discord.ui.Select):
             )
             for key, info in manager.games_meta.items()
         ]
-        super().__init__(placeholder="Pick a game to open a lobby...", min_values=1, max_values=1, options=options)
+        super().__init__(
+            placeholder="Pick a game to open a lobby...",
+            min_values=1,
+            max_values=1,
+            options=options,
+        )
 
     async def callback(self, interaction: discord.Interaction):
-        if not isinstance(interaction.channel, discord.TextChannel) or not isinstance(interaction.user, discord.Member):
+        if not isinstance(interaction.channel, discord.TextChannel) or not isinstance(
+            interaction.user, discord.Member
+        ):
             return
         await interaction.response.defer()
         await self.manager.open_lobby(interaction.channel, interaction.user, self.values[0])
@@ -58,11 +65,54 @@ class GamesHubView(discord.ui.View):
 
 
 class GamesCog(commands.Cog):
-    def __init__(self, bot):
+    def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.manager = GamesManager(bot)
         for mod in GAME_MODULES:
             mod.register(self.manager)
+
+        # Register prefix commands for every game in GAME_MODULES
+        for key in self.manager.games_meta:
+            prefix_cmd = commands.Command(self._make_prefix_runner(key), name=key)
+            self.__cog_commands__.append(prefix_cmd)
+
+        # Register slash commands for every game in GAME_MODULES
+        for key, info in self.manager.games_meta.items():
+            slash_cmd = app_commands.Command(
+                name=key,
+                description=f"Open a {info['name']} lobby",
+                callback=self._make_slash_runner(key, info["name"]),
+            )
+            self.__cog_app_commands__.append(slash_cmd)
+
+    def _make_prefix_runner(self, game_key: str):
+        async def _runner(_cog_self, ctx: commands.Context):
+            if not ctx.guild or not isinstance(ctx.channel, discord.TextChannel) or not isinstance(
+                ctx.author, discord.Member
+            ):
+                return await ctx.send(
+                    embed=CodyEmbed.error("Run this inside a server text channel.", ctx.author)
+                )
+            await self.manager.open_lobby(ctx.channel, ctx.author, game_key)
+
+        return _runner
+
+    def _make_slash_runner(self, game_key: str, game_name: str):
+        async def _runner(interaction: discord.Interaction):
+            if not isinstance(interaction.channel, discord.TextChannel) or not isinstance(
+                interaction.user, discord.Member
+            ):
+                return await interaction.response.send_message(
+                    embed=CodyEmbed.error("Run this inside a server text channel.", interaction.user),
+                    ephemeral=True,
+                )
+            await interaction.response.send_message(
+                embed=CodyEmbed.success(f"Opening **{game_name}** lobby!", interaction.user),
+                ephemeral=True,
+            )
+            await self.manager.open_lobby(interaction.channel, interaction.user, game_key)
+
+        return _runner
 
     @app_commands.command(name="games", description="Open the Cody multiplayer Games menu")
     async def games_slash(self, interaction: discord.Interaction):
@@ -77,6 +127,7 @@ class GamesCog(commands.Cog):
         await ctx.send(embed=self.manager.hub_embed(ctx.author), view=GamesHubView(self.manager))
 
     @app_commands.command(name="gamecoins", description="Check your in-memory game coins")
+    @app_commands.describe(user="Target user (defaults to you)")
     async def gamecoins_slash(self, interaction: discord.Interaction, user: discord.User | None = None):
         target = user or interaction.user
         bal = self.manager.coins.get(target.id, 0)
@@ -103,41 +154,6 @@ class GamesCog(commands.Cog):
         )
 
 
-def _bind_registered_game_commands():
-    temp = GamesManager(None)
-    for mod in GAME_MODULES:
-        mod.register(temp)
-
-    for key, info in temp.games_meta.items():
-        def make_prefix(g_key: str):
-            @commands.command(name=g_key)
-            @commands.guild_only()
-            async def _p(self: GamesCog, ctx: commands.Context):
-                await self.manager.open_lobby(ctx.channel, ctx.author, g_key)
-            return _p
-
-        def make_slash(g_key: str, g_name: str):
-            @app_commands.command(name=g_key, description=f"Open a {g_name} lobby")
-            async def _s(self: GamesCog, interaction: discord.Interaction):
-                if not isinstance(interaction.channel, discord.TextChannel) or not isinstance(interaction.user, discord.Member):
-                    return await interaction.response.send_message(
-                        embed=CodyEmbed.error("Run this inside a server text channel.", interaction.user),
-                        ephemeral=True,
-                    )
-                await interaction.response.send_message(
-                    embed=CodyEmbed.success(f"Opening **{g_name}** lobby!", interaction.user),
-                    ephemeral=True,
-                )
-                await self.manager.open_lobby(interaction.channel, interaction.user, g_key)
-            return _s
-
-        setattr(GamesCog, f"cmd_{key}_prefix", make_prefix(key))
-        setattr(GamesCog, f"cmd_{key}_slash", make_slash(key, info["name"]))
-
-
-_bind_registered_game_commands()
-
-
-async def setup(bot):
+async def setup(bot: commands.Bot):
     await bot.add_cog(GamesCog(bot))
-  
+    
