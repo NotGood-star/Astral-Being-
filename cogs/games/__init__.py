@@ -1,34 +1,22 @@
+import importlib
+from pathlib import Path
 import discord
 from discord import app_commands
 from discord.ext import commands
 from config import EMOJIS
 from utils.embeds import CodyEmbed
 from .base import GamesManager
-from . import (
-    roulette,
-    mafia,
-    chairs,
-    fastclick,
-    fasttype,
-    guessanimal,
-    guessname,
-    guessnumber,
-    hotpotato,
-    scramble,
-)
 
-GAME_MODULES = (
-    roulette,
-    mafia,
-    chairs,
-    fastclick,
-    fasttype,
-    guessanimal,
-    guessname,
-    guessnumber,
-    hotpotato,
-    scramble,
-)
+
+def _load_game_modules(manager: GamesManager):
+    games_dir = Path(__file__).parent
+    for file_path in sorted(games_dir.glob("*.py")):
+        stem = file_path.stem
+        if stem.startswith("_") or stem == "base":
+            continue
+        mod = importlib.import_module(f"{__package__}.{stem}")
+        if hasattr(mod, "register") and callable(mod.register):
+            mod.register(manager)
 
 
 class GameSelect(discord.ui.Select):
@@ -68,8 +56,7 @@ class GamesCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.manager = GamesManager(bot)
-        for mod in GAME_MODULES:
-            mod.register(self.manager)
+        _load_game_modules(self.manager)
         self._dynamic_prefix_names: list[str] = []
         self._dynamic_slash_names: list[str] = []
 
@@ -106,13 +93,11 @@ class GamesCog(commands.Cog):
 
     async def cog_load(self):
         for key, info in self.manager.games_meta.items():
-            # Register prefix & no-prefix command
             if not self.bot.get_command(key):
                 p_cmd = commands.Command(self._make_prefix_runner(key), name=key)
                 self.bot.add_command(p_cmd)
                 self._dynamic_prefix_names.append(key)
 
-            # Register slash (/) command directly on bot.tree
             if not self.bot.tree.get_command(key):
                 s_cmd = app_commands.Command(
                     name=key,
@@ -170,4 +155,4 @@ class GamesCog(commands.Cog):
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(GamesCog(bot))
-        
+            
