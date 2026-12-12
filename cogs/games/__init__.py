@@ -70,25 +70,15 @@ class GamesCog(commands.Cog):
         self.manager = GamesManager(bot)
         for mod in GAME_MODULES:
             mod.register(self.manager)
-
-        # Register prefix commands for every game in GAME_MODULES
-        for key in self.manager.games_meta:
-            prefix_cmd = commands.Command(self._make_prefix_runner(key), name=key)
-            self.__cog_commands__.append(prefix_cmd)
-
-        # Register slash commands for every game in GAME_MODULES
-        for key, info in self.manager.games_meta.items():
-            slash_cmd = app_commands.Command(
-                name=key,
-                description=f"Open a {info['name']} lobby",
-                callback=self._make_slash_runner(key, info["name"]),
-            )
-            self.__cog_app_commands__.append(slash_cmd)
+        self._dynamic_prefix_names: list[str] = []
+        self._dynamic_slash_names: list[str] = []
 
     def _make_prefix_runner(self, game_key: str):
-        async def _runner(_cog_self, ctx: commands.Context):
-            if not ctx.guild or not isinstance(ctx.channel, discord.TextChannel) or not isinstance(
-                ctx.author, discord.Member
+        async def _runner(ctx: commands.Context):
+            if (
+                not ctx.guild
+                or not isinstance(ctx.channel, discord.TextChannel)
+                or not isinstance(ctx.author, discord.Member)
             ):
                 return await ctx.send(
                     embed=CodyEmbed.error("Run this inside a server text channel.", ctx.author)
@@ -113,6 +103,30 @@ class GamesCog(commands.Cog):
             await self.manager.open_lobby(interaction.channel, interaction.user, game_key)
 
         return _runner
+
+    async def cog_load(self):
+        for key, info in self.manager.games_meta.items():
+            # Register prefix & no-prefix command
+            if not self.bot.get_command(key):
+                p_cmd = commands.Command(self._make_prefix_runner(key), name=key)
+                self.bot.add_command(p_cmd)
+                self._dynamic_prefix_names.append(key)
+
+            # Register slash (/) command directly on bot.tree
+            if not self.bot.tree.get_command(key):
+                s_cmd = app_commands.Command(
+                    name=key,
+                    description=f"Open a {info['name']} lobby",
+                    callback=self._make_slash_runner(key, info["name"]),
+                )
+                self.bot.tree.add_command(s_cmd)
+                self._dynamic_slash_names.append(key)
+
+    async def cog_unload(self):
+        for name in self._dynamic_prefix_names:
+            self.bot.remove_command(name)
+        for name in self._dynamic_slash_names:
+            self.bot.tree.remove_command(name)
 
     @app_commands.command(name="games", description="Open the Cody multiplayer Games menu")
     async def games_slash(self, interaction: discord.Interaction):
@@ -156,4 +170,4 @@ class GamesCog(commands.Cog):
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(GamesCog(bot))
-    
+        
