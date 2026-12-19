@@ -3,59 +3,92 @@ from discord import app_commands
 from discord.ext import commands
 from config import EMOJIS
 from utils.embeds import CodyEmbed
-from utils.prefix import CUSTOM_PREFIX, NORMAL_PREFIX, allows_noprefix
+from utils.prefix import CUSTOM_PREFIX, NORMAL_PREFIX
 
 
 def _home_embed(user: discord.abc.User) -> CodyEmbed:
-    vip_note = (
-        f"{EMOJIS['tick']} **VIP No-Prefix:** Active (`help`, `si`, `i`, etc.)"
-        if allows_noprefix(user.id)
-        else f"{EMOJIS['bullet']} **VIP No-Prefix:** Locked"
-    )
     embed = CodyEmbed(
         title=f"{EMOJIS['crown']} Cody — Help Menu",
         description=(
-            f"Welcome {user.mention}! Select a category from the dropdown below.\n\n"
+            f"Welcome {user.mention}! Every command is available via **`/`** (and `.` where supported).\n\n"
             f"**Prefixes**\n"
-            f"{EMOJIS['arrow_white']} Normal: `{NORMAL_PREFIX}` (e.g. `/help`)\n"
-            f"{EMOJIS['arrow_white']} Custom: `{CUSTOM_PREFIX}` (e.g. `.help`)\n"
-            f"{EMOJIS['arrow_white']} {vip_note}\n"
+            f"{EMOJIS['arrow_white']} Normal: `{NORMAL_PREFIX}`\n"
+            f"{EMOJIS['arrow_white']} Custom: `{CUSTOM_PREFIX}`\n"
         ),
         style="gold",
         user=user,
-        footer_text="Cody • Use the dropdown to browse commands",
+        footer_text="Cody • All commands listed",
     )
     embed.add_field(
         name=f"{EMOJIS['bot_badge']} Utility",
-        value=f"{EMOJIS['bullet']} `help`, `si`, `i`, `lbi`, `lbm`\n{EMOJIS['bullet']} `userinfo`, `avatar`, resets",
-        inline=True,
+        value=(
+            f"{EMOJIS['bullet']} `/help`, `/serverinfo`, `/invite`, `/messages`\n"
+            f"{EMOJIS['bullet']} `/lbi`, `/lbm`, `/userinfo`, `/avatar`\n"
+            f"{EMOJIS['bullet']} `/rmi`, `/ri`, `/rsi`, `/rmm`, `/rm`, `/rsm`"
+        ),
+        inline=False,
     )
-    embed.add_field(name=f"{EMOJIS['games']} Games", value=f"{EMOJIS['bullet']} Coming soon", inline=True)
-    embed.add_field(name=f"{EMOJIS['pepe']} Fun", value=f"{EMOJIS['bullet']} Coming soon", inline=True)
+    embed.add_field(
+        name=f"{EMOJIS['games']} Fun & Social",
+        value=(
+            f"{EMOJIS['bullet']} `/crush`, `/propose`, `/marry`, `/divorce`, `/loveship`"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name=f"{EMOJIS['vip']} Owner (Prefix Only)",
+        value=f"{EMOJIS['bullet']} `.np add <user> <state> <time>`, `.np list`",
+        inline=False,
+    )
     return embed
 
 
 def _category_embed(category: str, user: discord.abc.User) -> CodyEmbed:
     if category == "home":
         return _home_embed(user)
+
     if category == "utility":
         return CodyEmbed(
             title=f"{EMOJIS['bot_badge']} Utility Commands",
             description=(
-                f"{EMOJIS['arrow_white']} **`help`** — Help menu\n"
-                f"{EMOJIS['arrow_white']} **`si` / `serverinfo`** — Server stats\n"
-                f"{EMOJIS['arrow_white']} **`i` / `/invite`** — Invite count\n"
-                f"{EMOJIS['arrow_white']} **`lbi` / `lbm`** — Invite & message leaderboards\n"
-                f"{EMOJIS['arrow_white']} **`userinfo` / `avatar`** — Member info & avatar\n"
-                f"{EMOJIS['arrow_white']} **`rmi`, `ri`, `rsi`** — Reset invites\n"
-                f"{EMOJIS['arrow_white']} **`rmm`, `rm`, `rsm`** — Reset messages"
+                f"{EMOJIS['arrow_white']} **`/help`** — Interactive help menu\n"
+                f"{EMOJIS['arrow_white']} **`/serverinfo`** (`.si`) — Server stats\n"
+                f"{EMOJIS['arrow_white']} **`/invite`** (`.i`) — Invite count\n"
+                f"{EMOJIS['arrow_white']} **`/messages`** (`.m`) — Message count\n"
+                f"{EMOJIS['arrow_white']} **`/lbi`** (`.lbi`) — Invite leaderboard\n"
+                f"{EMOJIS['arrow_white']} **`/lbm`** (`.lbm`) — Message leaderboard\n"
+                f"{EMOJIS['arrow_white']} **`/userinfo`** (`.ui`) — Member info\n"
+                f"{EMOJIS['arrow_white']} **`/avatar`** (`.av`) — User avatar\n"
+                f"{EMOJIS['arrow_white']} **`/rmi`**, **`/ri`**, **`/rsi`** — Reset invites\n"
+                f"{EMOJIS['arrow_white']} **`/rmm`**, **`/rm`**, **`/rsm`** — Reset messages"
             ),
             style="gold",
             user=user,
         )
-    if category == "games":
-        return CodyEmbed(title=f"{EMOJIS['games']} Games", description=f"{EMOJIS['clock']} Coming soon.", style="gold", user=user)
-    return CodyEmbed(title=f"{EMOJIS['pepe']} Fun", description=f"{EMOJIS['clock']} Coming soon.", style="gold", user=user)
+
+    if category == "fun":
+        return CodyEmbed(
+            title=f"{EMOJIS['pepe']} Fun & Social Commands",
+            description=(
+                f"{EMOJIS['arrow_white']} **`/crush`** — Add or remove your crush\n"
+                f"{EMOJIS['arrow_white']} **`/propose`** — Propose to a member\n"
+                f"{EMOJIS['arrow_white']} **`/marry`** — Marry a member\n"
+                f"{EMOJIS['arrow_white']} **`/divorce`** — Divorce your partner\n"
+                f"{EMOJIS['arrow_white']} **`/loveship`** — Love compatibility check"
+            ),
+            style="gold",
+            user=user,
+        )
+
+    return CodyEmbed(
+        title=f"{EMOJIS['vip']} Owner Commands (Prefix Only)",
+        description=(
+            f"{EMOJIS['arrow_white']} **`.np add <user> <state> <time>`** — Toggle VIP (`0` = infinite)\n"
+            f"{EMOJIS['arrow_white']} **`.np list`** — List active VIP entries"
+        ),
+        style="gold",
+        user=user,
+    )
 
 
 class HelpSelect(discord.ui.Select):
@@ -64,8 +97,8 @@ class HelpSelect(discord.ui.Select):
         options = [
             discord.SelectOption(label="Overview", value="home", emoji=discord.PartialEmoji.from_str(EMOJIS["crown"])),
             discord.SelectOption(label="Utility", value="utility", emoji=discord.PartialEmoji.from_str(EMOJIS["bot_badge"])),
-            discord.SelectOption(label="Games", value="games", emoji=discord.PartialEmoji.from_str(EMOJIS["games"])),
-            discord.SelectOption(label="Fun", value="fun", emoji=discord.PartialEmoji.from_str(EMOJIS["pepe"])),
+            discord.SelectOption(label="Fun & Social", value="fun", emoji=discord.PartialEmoji.from_str(EMOJIS["pepe"])),
+            discord.SelectOption(label="Owner", value="owner", emoji=discord.PartialEmoji.from_str(EMOJIS["vip"])),
         ]
         super().__init__(placeholder="Choose a category...", options=options)
 
