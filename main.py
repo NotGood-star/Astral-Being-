@@ -39,7 +39,10 @@ class CodyBot(commands.Bot):
 
         await self.load_extension("cogs.utility")
         print("[Cogs] Loaded cogs.utility")
-
+        
+        await self.load_extension("cogs.owner")
+        print("[Cogs] Loaded cogs.owner")
+        
         synced_cmds = await self.tree.sync()
         print(f"[Slash] Synced {len(synced_cmds)} slash command(s).")
 
