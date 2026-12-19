@@ -37,7 +37,7 @@ class CodyBot(commands.Bot):
         synced_emojis = await sync_app_emojis(self, EMOJIS)
         print(f"[Emojis] Synced {synced_emojis} application emojis.")
 
-            for ext in (
+        for ext in (
             "cogs.help",
             "cogs.owner",
             "cogs.serverinfo",
@@ -48,9 +48,6 @@ class CodyBot(commands.Bot):
             await self.load_extension(ext)
             print(f"[Cogs] Loaded {ext}")
 
-        await self.load_extension("cogs.owner")
-        print("[Cogs] Loaded cogs.owner")
-        
         synced_cmds = await self.tree.sync()
         print(f"[Slash] Synced {len(synced_cmds)} slash command(s).")
 
