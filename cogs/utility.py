@@ -164,13 +164,9 @@ class HelpView(discord.ui.View):
 class UtilityCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        # Zero-database in-memory counters: {guild_id: {user_id: count}}
         self.messages: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
         self.invites: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
-        # Cached invite uses for tracking joins: {guild_id: {code: uses}}
         self._invite_cache: dict[int, dict[str, int]] = {}
-
-    # ---------------- Listeners (Message & Invite Tracking) ---------------- #
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -217,7 +213,6 @@ class UtilityCog(commands.Cog):
         try:
             invs = await guild.invites()
             self._invite_cache[guild.id] = {inv.code: (inv.uses or 0) for inv in invs}
-            # Seed baseline counts from existing invites if not set yet
             for inv in invs:
                 if inv.inviter and inv.uses:
                     current = self.invites[guild.id].get(inv.inviter.id, 0)
@@ -225,8 +220,6 @@ class UtilityCog(commands.Cog):
                         self.invites[guild.id][inv.inviter.id] = inv.uses
         except discord.Forbidden:
             pass
-
-    # ---------------- Embed Builders ---------------- #
 
     def _serverinfo_embed(self, guild: discord.Guild, requester: discord.abc.User) -> CodyEmbed:
         embed = CodyEmbed(
@@ -238,36 +231,12 @@ class UtilityCog(commands.Cog):
         )
         if guild.icon:
             embed.set_thumbnail(url=guild.icon.url)
-        embed.add_field(
-            name=f"{EMOJIS['crown_gold']} Owner",
-            value=f"{guild.owner.mention if guild.owner else 'Unknown'}",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{EMOJIS['couple']} Members",
-            value=f"`{guild.member_count}`",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{EMOJIS['prism']} Boosts",
-            value=f"Level `{guild.premium_tier}` (`{guild.premium_subscription_count}` boosts)",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{EMOJIS['tickets']} Channels",
-            value=f"`{len(guild.text_channels)}` text • `{len(guild.voice_channels)}` voice",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{EMOJIS['shield_ok']} Roles",
-            value=f"`{len(guild.roles)}`",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{EMOJIS['clock']} Created",
-            value=f"<t:{int(guild.created_at.timestamp())}:R>",
-            inline=True,
-        )
+        embed.add_field(name=f"{EMOJIS['crown_gold']} Owner", value=f"{guild.owner.mention if guild.owner else 'Unknown'}", inline=True)
+        embed.add_field(name=f"{EMOJIS['couple']} Members", value=f"`{guild.member_count}`", inline=True)
+        embed.add_field(name=f"{EMOJIS['prism']} Boosts", value=f"Level `{guild.premium_tier}` (`{guild.premium_subscription_count}` boosts)", inline=True)
+        embed.add_field(name=f"{EMOJIS['tickets']} Channels", value=f"`{len(guild.text_channels)}` text • `{len(guild.voice_channels)}` voice", inline=True)
+        embed.add_field(name=f"{EMOJIS['shield_ok']} Roles", value=f"`{len(guild.roles)}`", inline=True)
+        embed.add_field(name=f"{EMOJIS['clock']} Created", value=f"<t:{int(guild.created_at.timestamp())}:R>", inline=True)
         return embed
 
     def _invite_embed(self, guild: discord.Guild, target: discord.abc.User, requester: discord.abc.User) -> CodyEmbed:
@@ -287,10 +256,10 @@ class UtilityCog(commands.Cog):
         if not sorted_items:
             desc = f"{EMOJIS['clock']} No {kind} recorded yet."
         else:
-            lines = []
-            for rank, (uid, count) in enumerate(sorted_items, start=1):
-                medal = EMOJIS["trophy"] if rank == 1 else EMOJIS["bullet"]
-                lines.append(f"{medal} **`#{rank}`** <@{uid}> — **`{count}`** {kind}")
+            lines = [
+                f"{EMOJIS['trophy'] if rank == 1 else EMOJIS['bullet']} **`#{rank}`** <@{uid}> — **`{count}`** {kind}"
+                for rank, (uid, count) in enumerate(sorted_items, start=1)
+            ]
             desc = "\n".join(lines)
 
         title_icon = EMOJIS["link"] if kind == "invites" else EMOJIS["bot_badge"]
@@ -316,26 +285,10 @@ class UtilityCog(commands.Cog):
             footer_text="Cody • User Info",
         )
         embed.set_thumbnail(url=member.display_avatar.url)
-        embed.add_field(
-            name=f"{EMOJIS['clock']} Account Created",
-            value=f"<t:{int(member.created_at.timestamp())}:R>",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{EMOJIS['arrow_white']} Joined Server",
-            value=f"<t:{int(member.joined_at.timestamp())}:R>" if member.joined_at else "Unknown",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{EMOJIS['crown_gold']} Top Role",
-            value=member.top_role.mention,
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{EMOJIS['shield_ok']} Roles ({len(roles)})",
-            value=role_text,
-            inline=False,
-        )
+        embed.add_field(name=f"{EMOJIS['clock']} Account Created", value=f"<t:{int(member.created_at.timestamp())}:R>", inline=True)
+        embed.add_field(name=f"{EMOJIS['arrow_white']} Joined Server", value=f"<t:{int(member.joined_at.timestamp())}:R>" if member.joined_at else "Unknown", inline=True)
+        embed.add_field(name=f"{EMOJIS['crown_gold']} Top Role", value=member.top_role.mention, inline=True)
+        embed.add_field(name=f"{EMOJIS['shield_ok']} Roles ({len(roles)})", value=role_text, inline=False)
         return embed
 
     def _avatar_embed(self, user: discord.abc.User, requester: discord.abc.User) -> CodyEmbed:
@@ -350,24 +303,13 @@ class UtilityCog(commands.Cog):
         embed.set_image(url=url)
         return embed
 
-    # ---------------- Help Command ---------------- #
-
     @commands.command(name="help", aliases=["h"])
     async def help_prefix(self, ctx: commands.Context):
-        await ctx.reply(
-            embed=_build_home_embed(ctx.author),
-            view=HelpView(ctx.author.id),
-            mention_author=False,
-        )
+        await ctx.reply(embed=_build_home_embed(ctx.author), view=HelpView(ctx.author.id), mention_author=False)
 
     @app_commands.command(name="help", description="Show Cody's interactive help menu")
     async def help_slash(self, interaction: discord.Interaction):
-        await interaction.response.send_message(
-            embed=_build_home_embed(interaction.user),
-            view=HelpView(interaction.user.id),
-        )
-
-    # ---------------- Server Info ---------------- #
+        await interaction.response.send_message(embed=_build_home_embed(interaction.user), view=HelpView(interaction.user.id))
 
     @commands.command(name="serverinfo", aliases=["si"])
     @commands.guild_only()
@@ -379,21 +321,15 @@ class UtilityCog(commands.Cog):
     async def serverinfo_slash(self, interaction: discord.Interaction):
         await interaction.response.send_message(embed=self._serverinfo_embed(interaction.guild, interaction.user))
 
-    # ---------------- Invites ---------------- #
-
     @commands.command(name="invites", aliases=["i", "invite"])
     @commands.guild_only()
     async def invites_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
-        target = member or ctx.author
-        await ctx.reply(embed=self._invite_embed(ctx.guild, target, ctx.author), mention_author=False)
+        await ctx.reply(embed=self._invite_embed(ctx.guild, member or ctx.author, ctx.author), mention_author=False)
 
     @app_commands.command(name="invite", description="Check invite count for yourself or a member")
     @app_commands.guild_only()
     async def invite_slash(self, interaction: discord.Interaction, member: discord.Member | None = None):
-        target = member or interaction.user
-        await interaction.response.send_message(embed=self._invite_embed(interaction.guild, target, interaction.user))
-
-    # ---------------- Leaderboards ---------------- #
+        await interaction.response.send_message(embed=self._invite_embed(interaction.guild, member or interaction.user, interaction.user))
 
     @commands.command(name="lbi")
     @commands.guild_only()
@@ -408,10 +344,7 @@ class UtilityCog(commands.Cog):
     @commands.group(name="leaderboard", aliases=["lb"], invoke_without_command=True)
     @commands.guild_only()
     async def leaderboard_group(self, ctx: commands.Context):
-        await ctx.reply(
-            embed=CodyEmbed.warn("Use `leaderboard invites` (`lbi`) or `leaderboard message` (`lbm`).", ctx.author),
-            mention_author=False,
-        )
+        await ctx.reply(embed=CodyEmbed.warn("Use `leaderboard invites` (`lbi`) or `leaderboard message` (`lbm`).", ctx.author), mention_author=False)
 
     @leaderboard_group.command(name="invites", aliases=["invite", "i"])
     @commands.guild_only()
@@ -433,40 +366,29 @@ class UtilityCog(commands.Cog):
     async def lbm_slash(self, interaction: discord.Interaction):
         await interaction.response.send_message(embed=self._leaderboard_embed(interaction.guild, "messages", interaction.user))
 
-    # ---------------- User Info & Avatar ---------------- #
-
     @commands.command(name="userinfo", aliases=["ui"])
     @commands.guild_only()
     async def userinfo_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
-        target = member or ctx.author
-        await ctx.reply(embed=self._userinfo_embed(target, ctx.author), mention_author=False)
+        await ctx.reply(embed=self._userinfo_embed(member or ctx.author, ctx.author), mention_author=False)
 
     @app_commands.command(name="userinfo", description="Show information about a member")
     @app_commands.guild_only()
     async def userinfo_slash(self, interaction: discord.Interaction, member: discord.Member | None = None):
-        target = member or interaction.user
-        await interaction.response.send_message(embed=self._userinfo_embed(target, interaction.user))
+        await interaction.response.send_message(embed=self._userinfo_embed(member or interaction.user, interaction.user))
 
     @commands.command(name="avatar", aliases=["av"])
     async def avatar_prefix(self, ctx: commands.Context, user: discord.User | None = None):
-        target = user or ctx.author
-        await ctx.reply(embed=self._avatar_embed(target, ctx.author), mention_author=False)
+        await ctx.reply(embed=self._avatar_embed(user or ctx.author, ctx.author), mention_author=False)
 
     @app_commands.command(name="avatar", description="Show a user's avatar")
     async def avatar_slash(self, interaction: discord.Interaction, user: discord.User | None = None):
-        target = user or interaction.user
-        await interaction.response.send_message(embed=self._avatar_embed(target, interaction.user))
-
-    # ---------------- Reset Commands (Invites & Messages) ---------------- #
+        await interaction.response.send_message(embed=self._avatar_embed(user or interaction.user, interaction.user))
 
     @commands.command(name="rmi")
     @commands.guild_only()
     async def rmi_prefix(self, ctx: commands.Context):
         self.invites[ctx.guild.id].pop(ctx.author.id, None)
-        await ctx.reply(
-            embed=CodyEmbed.success(f"Reset your invite count to **`0`**.", ctx.author),
-            mention_author=False,
-        )
+        await ctx.reply(embed=CodyEmbed.success("Reset your invite count to **`0`**.", ctx.author), mention_author=False)
 
     @commands.command(name="ri")
     @commands.guild_only()
@@ -474,13 +396,34 @@ class UtilityCog(commands.Cog):
         if not _is_admin_or_owner(ctx.author):
             return await ctx.reply(embed=CodyEmbed.error("You need `Manage Server` permission to do that.", ctx.author), mention_author=False)
         self.invites[ctx.guild.id].pop(member.id, None)
-        await ctx.reply(
-            embed=CodyEmbed.success(f"Reset {member.mention}'s invite count to **`0`**.", ctx.author),
-            mention_author=False,
-        )
+        await ctx.reply(embed=CodyEmbed.success(f"Reset {member.mention}'s invite count to **`0`**.", ctx.author), mention_author=False)
 
     @commands.command(name="rsi")
     @commands.guild_only()
     async def rsi_prefix(self, ctx: commands.Context):
         if not _is_admin_or_owner(ctx.author):
-   
+            return await ctx.reply(embed=CodyEmbed.error("You need `Manage Server` permission to do that.", ctx.author), mention_author=False)
+        self.invites[ctx.guild.id].clear()
+        await ctx.reply(embed=CodyEmbed.success(f"Reset all invite counts in **{ctx.guild.name}**.", ctx.author), mention_author=False)
+
+    @commands.command(name="rmm")
+    @commands.guild_only()
+    async def rmm_prefix(self, ctx: commands.Context):
+        self.messages[ctx.guild.id].pop(ctx.author.id, None)
+        await ctx.reply(embed=CodyEmbed.success("Reset your message count to **`0`**.", ctx.author), mention_author=False)
+
+    @commands.command(name="rm")
+    @commands.guild_only()
+    async def rm_prefix(self, ctx: commands.Context, member: discord.Member):
+        if not _is_admin_or_owner(ctx.author):
+            return await ctx.reply(embed=CodyEmbed.error("You need `Manage Server` permission to do that.", ctx.author), mention_author=False)
+        self.messages[ctx.guild.id].pop(member.id, None)
+        await ctx.reply(embed=CodyEmbed.success(f"Reset {member.mention}'s message count to **`0`**.", ctx.author), mention_author=False)
+
+    @commands.command(name="rsm")
+    @commands.guild_only()
+    async def rsm_prefix(self, ctx: commands.Context):
+        if not _is_admin_or_owner(ctx.author):
+            return await ctx.reply(embed=CodyEmbed.error("You need `Manage Server` permission to do that.", ctx.author), mention_author=False)
+        self.messages[ctx.guild.id].clear()
+        await ctx.reply(embed=CodyEmbed.success(f"Re
