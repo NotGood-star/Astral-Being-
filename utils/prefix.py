@@ -5,7 +5,6 @@ from config import DEFAULT_PREFIX, OWNER_IDS, TIERS
 NORMAL_PREFIX = "/"
 CUSTOM_PREFIX = "."
 
-# Zero-database runtime storage for owner-managed VIP entries: {user_id: expires_at_or_None}
 VIP_USERS: dict[int, float | None] = {}
 GUILD_CUSTOM_PREFIXES: dict[int, str] = {}
 
@@ -15,7 +14,6 @@ def is_owner(user_id: int) -> bool:
 
 
 def set_vip_user(user_id: int, state: bool, duration_seconds: int = 0) -> None:
-    """Enable or disable VIP status for a user. duration_seconds=0 means infinite."""
     if not state:
         VIP_USERS.pop(user_id, None)
         return
@@ -23,7 +21,6 @@ def set_vip_user(user_id: int, state: bool, duration_seconds: int = 0) -> None:
 
 
 def get_vip_expiry(user_id: int) -> tuple[bool, float | None]:
-    """Returns (is_active, expires_at). expires_at is None if infinite."""
     if user_id in OWNER_IDS:
         return True, None
     if user_id not in VIP_USERS:
@@ -48,8 +45,13 @@ def get_tier_config(tier: int = 0) -> dict:
 async def get_bot_prefixes(_bot, message: discord.Message) -> list[str]:
     guild_id = message.guild.id if message.guild else None
     prefixes = [NORMAL_PREFIX, get_guild_prefix(guild_id), DEFAULT_PREFIX]
+
+    active, _ = get_vip_expiry(message.author.id)
+    if active:
+        prefixes.append("")
+
     seen: list[str] = []
     for p in prefixes:
-        if p and p not in seen:
+        if p not in seen:
             seen.append(p)
     return seen
