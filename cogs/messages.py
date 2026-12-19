@@ -1,0 +1,66 @@
+from collections import defaultdict
+import discord
+from discord import app_commands
+from discord.ext import commands
+from config import EMOJIS, OWNER_IDS
+from utils.embeds import CodyEmbed
+
+
+def _can_reset(member: discord.Member) -> bool:
+    return member.id in OWNER_IDS or member.guild_permissions.manage_guild or member.guild_permissions.administrator
+
+
+class MessagesCog(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self.counts: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or not message.guild:
+            return
+        self.counts[message.guild.id][message.author.id] += 1
+
+    def _lb_embed(self, guild: discord.Guild, user: discord.abc.User) -> CodyEmbed:
+        top = sorted(self.counts[guild.id].items(), key=lambda x: x[1], reverse=True)[:10]
+        desc = "\n".join(
+            f"{EMOJIS['trophy'] if i == 1 else EMOJIS['bullet']} **`#{i}`** <@{uid}> — **`{n}`** messages"
+            for i, (uid, n) in enumerate(top, start=1)
+        ) or f"{EMOJIS['clock']} No messages tracked yet."
+        return CodyEmbed(title=f"{EMOJIS['bot_badge']} {guild.name} — Message Leaderboard", description=desc, style="gold", user=user)
+
+    @commands.command(name="lbm")
+    @commands.guild_only()
+    async def lbm_prefix(self, ctx: commands.Context):
+        await ctx.reply(embed=self._lb_embed(ctx.guild, ctx.author), mention_author=False)
+
+    @app_commands.command(name="lbm", description="Show message leaderboard")
+    @app_commands.guild_only()
+    async def lbm_slash(self, interaction: discord.Interaction):
+        await interaction.response.send_message(embed=self._lb_embed(interaction.guild, interaction.user))
+
+    @commands.command(name="rmm")
+    @commands.guild_only()
+    async def rmm(self, ctx: commands.Context):
+        self.counts[ctx.guild.id].pop(ctx.author.id, None)
+        await ctx.reply(embed=CodyEmbed.success("Reset your message count to **`0`**.", ctx.author), mention_author=False)
+
+    @commands.command(name="rm")
+    @commands.guild_only()
+    async def rm(self, ctx: commands.Context, member: discord.Member):
+        if not _can_reset(ctx.author):
+            return await ctx.reply(embed=CodyEmbed.error("Manage Server permission required.", ctx.author), mention_author=False)
+        self.counts[ctx.guild.id].pop(member.id, None)
+        await ctx.reply(embed=CodyEmbed.success(f"Reset {member.mention}'s message count to **`0`**.", ctx.author), mention_author=False)
+
+    @commands.command(name="rsm")
+    @commands.guild_only()
+    async def rsm(self, ctx: commands.Context):
+        if not _can_reset(ctx.author):
+            return await ctx.reply(embed=CodyEmbed.error("Manage Server permission required.", ctx.author), mention_author=False)
+        self.counts[ctx.guild.id].clear()
+        await ctx.reply(embed=CodyEmbed.success("Reset all server message counts.", ctx.author), mention_author=False)
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(MessagesCog(bot))
