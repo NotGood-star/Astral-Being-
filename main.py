@@ -44,6 +44,7 @@ class CodyBot(commands.Bot):
             "cogs.invites",
             "cogs.messages",
             "cogs.userinfo",
+            "cogs.fun",
         ):
             await self.load_extension(ext)
             print(f"[Cogs] Loaded {ext}")
