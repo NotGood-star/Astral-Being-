@@ -1,3 +1,4 @@
+import time
 from typing import Iterable
 import discord
 from config import DEFAULT_PREFIX, OWNER_IDS, TIERS
@@ -6,13 +7,42 @@ NORMAL_PREFIX = "/"
 CUSTOM_PREFIX = "."
 NOPREFIX_TOKEN = ""
 
-# Zero-database runtime sets (populated in-memory by owner/VIP toggles)
-VIP_USER_IDS: set[int] = set()
+# Zero-database runtime storage: {user_id: expires_at_unix_timestamp_or_None_for_infinite}
+VIP_USERS: dict[int, float | None] = {}
 GUILD_CUSTOM_PREFIXES: dict[int, str] = {}
 
 
+def is_owner(user_id: int) -> bool:
+    return user_id in OWNER_IDS
+
+
+def set_vip_user(user_id: int, state: bool, duration_seconds: int = 0) -> None:
+    """Enable or disable VIP No-Prefix for a user. duration_seconds=0 means infinite."""
+    if not state:
+        VIP_USERS.pop(user_id, None)
+        return
+    if duration_seconds <= 0:
+        VIP_USERS[user_id] = None  # Infinite
+    else:
+        VIP_USERS[user_id] = time.time() + duration_seconds
+
+
+def get_vip_expiry(user_id: int) -> tuple[bool, float | None]:
+    """Returns (is_active, expires_at). expires_at is None if infinite."""
+    if user_id in OWNER_IDS:
+        return True, None
+    if user_id not in VIP_USERS:
+        return False, None
+    expiry = VIP_USERS[user_id]
+    if expiry is not None and time.time() >= expiry:
+        VIP_USERS.pop(user_id, None)
+        return False, None
+    return True, expiry
+
+
 def is_vip_user(user_id: int) -> bool:
-    return user_id in OWNER_IDS or user_id in VIP_USER_IDS
+    active, _ = get_vip_expiry(user_id)
+    return active
 
 
 def get_guild_prefix(guild_id: int | None) -> str:
@@ -26,7 +56,6 @@ def get_tier_config(tier: int = 0) -> dict:
 
 
 def allows_noprefix(user_id: int, tier: int = 0) -> bool:
-    """True for VIP users / owners or tiers with no_prefix enabled."""
     return is_vip_user(user_id) or bool(get_tier_config(tier).get("no_prefix", False))
 
 
@@ -39,12 +68,6 @@ def extract_command_input(
     known_commands: Iterable[str] = (),
     extra_prefixes: Iterable[str] = (),
 ) -> tuple[str | None, str]:
-    """
-    Resolve command invocation in priority order:
-    1. Normal prefix ('/')
-    2. Custom / guild prefix ('.' by default)
-    3. VIP No-Prefix (for VIP users/owners, only when first word matches a known command)
-    """
     if not content:
         return None, ""
 
@@ -69,14 +92,12 @@ def extract_command_input(
 
 
 async def get_bot_prefixes(bot, message: discord.Message) -> list[str]:
-    """Dynamic prefix list for discord.py commands.Bot if needed."""
     guild_id = message.guild.id if message.guild else None
     prefixes = [NORMAL_PREFIX, get_guild_prefix(guild_id)]
 
     if allows_noprefix(message.author.id):
         prefixes.append(NOPREFIX_TOKEN)
 
-    # Deduplicate while preserving order
     seen: list[str] = []
     for p in prefixes:
         if p not in seen:
