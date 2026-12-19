@@ -21,6 +21,15 @@ class MessagesCog(commands.Cog):
             return
         self.counts[message.guild.id][message.author.id] += 1
 
+    def _msg_embed(self, guild: discord.Guild, target: discord.abc.User, requester: discord.abc.User) -> CodyEmbed:
+        n = self.counts[guild.id].get(target.id, 0)
+        return CodyEmbed(
+            title=f"{EMOJIS['bot_badge']} Messages",
+            description=f"{target.mention} has sent **`{n}`** message(s) in **{guild.name}**.",
+            style="gold",
+            user=requester,
+        )
+
     def _lb_embed(self, guild: discord.Guild, user: discord.abc.User) -> CodyEmbed:
         top = sorted(self.counts[guild.id].items(), key=lambda x: x[1], reverse=True)[:10]
         desc = "\n".join(
@@ -28,6 +37,18 @@ class MessagesCog(commands.Cog):
             for i, (uid, n) in enumerate(top, start=1)
         ) or f"{EMOJIS['clock']} No messages tracked yet."
         return CodyEmbed(title=f"{EMOJIS['bot_badge']} {guild.name} — Message Leaderboard", description=desc, style="gold", user=user)
+
+    @commands.command(name="messages", aliases=["m", "msg"])
+    @commands.guild_only()
+    async def messages_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
+        target = member or ctx.author
+        await ctx.reply(embed=self._msg_embed(ctx.guild, target, ctx.author), mention_author=False)
+
+    @app_commands.command(name="messages", description="Check message count for yourself or a member")
+    @app_commands.guild_only()
+    async def messages_slash(self, interaction: discord.Interaction, member: discord.Member | None = None):
+        target = member or interaction.user
+        await interaction.response.send_message(embed=self._msg_embed(interaction.guild, target, interaction.user))
 
     @commands.command(name="lbm")
     @commands.guild_only()
