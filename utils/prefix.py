@@ -46,6 +46,7 @@ async def get_bot_prefixes(_bot, message: discord.Message) -> list[str]:
     guild_id = message.guild.id if message.guild else None
     prefixes = [NORMAL_PREFIX, get_guild_prefix(guild_id), DEFAULT_PREFIX]
 
+    # Enable no-prefix only for owners & active .np users
     active, _ = get_vip_expiry(message.author.id)
     if active:
         prefixes.append("")
