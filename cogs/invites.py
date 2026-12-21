@@ -113,17 +113,18 @@ class InvitesCog(commands.Cog):
         leaved = s["leaved"]
         total = max(0, real + rejoin - leaved)
 
+        dot = EMOJIS.get("mod_dot", "•")
         desc = (
-            f"> {EMOJIS.get('arrow_white', '»')} **Joined:** `{joined}`\n"
-            f"> {EMOJIS.get('arrow_white', '»')} **Real:** `{real}`\n"
-            f"> {EMOJIS.get('arrow_white', '»')} **Fake:** `{fake}`\n"
-            f"> {EMOJIS.get('arrow_white', '»')} **Rejoin:** `{rejoin}`\n"
-            f"> {EMOJIS.get('arrow_white', '»')} **Leaved:** `{leaved}`\n"
-            f"> {EMOJIS.get('bullet', '•')} **Total:** `{total}`"
+            f"> {dot} **Joined:** `{joined}`\n"
+            f"> {dot} **Real:** `{real}`\n"
+            f"> {dot} **Fake:** `{fake}`\n"
+            f"> {dot} **Rejoin:** `{rejoin}`\n"
+            f"> {dot} **Leaved:** `{leaved}`\n"
+            f"> {dot} **Total:** `{total}`"
         )
 
         embed = CodyEmbed(
-            title=f"{EMOJIS.get('bot_badge', '📨')} Invites — {target.display_name}",
+            title=f"{dot} Invites — {target.display_name}",
             description=desc,
             style="gold",
             user=author,
