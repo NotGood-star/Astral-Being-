@@ -1,161 +1,152 @@
-from collections import defaultdict
+import datetime
 import discord
 from discord import app_commands
 from discord.ext import commands
-from config import EMOJIS, OWNER_IDS
+from config import EMOJIS
 from utils.embeds import CodyEmbed
 
-
-def _can_reset(member: discord.Member) -> bool:
-    return (
-        member.id in OWNER_IDS
-        or member.guild_permissions.manage_guild
-        or member.guild_permissions.administrator
-    )
+FAKE_ACCOUNT_DAYS = 7
 
 
 class InvitesCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.counts: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
-        self._cache: dict[int, dict[str, int]] = {}
+        # Cached invite uses: {guild_id: {invite_code: uses}}
+        self.invite_cache: dict[int, dict[str, int]] = {}
+        # Who invited whom: {guild_id: {member_id: inviter_id}}
+        self.inviter_map: dict[int, dict[int, int]] = {}
+        # Members who have previously joined & left: {guild_id: set(member_id)}
+        self.ever_left: dict[int, set[int]] = {}
+        # Stats per inviter: {guild_id: {user_id: {joined, real, fake, rejoin, leaved}}}
+        self.stats: dict[int, dict[int, dict[str, int]]] = {}
+
+    def _get_user_stats(self, guild_id: int, user_id: int) -> dict[str, int]:
+        guild_stats = self.stats.setdefault(guild_id, {})
+        if user_id not in guild_stats:
+            guild_stats[user_id] = {
+                "joined": 0,
+                "real": 0,
+                "fake": 0,
+                "rejoin": 0,
+                "leaved": 0,
+            }
+        return guild_stats[user_id]
+
+    async def _cache_guild_invites(self, guild: discord.Guild) -> None:
+        try:
+            invites = await guild.invites()
+            self.invite_cache[guild.id] = {inv.code: (inv.uses or 0) for inv in invites}
+        except (discord.Forbidden, discord.HTTPException):
+            pass
 
     @commands.Cog.listener()
     async def on_ready(self):
         for guild in self.bot.guilds:
-            await self._cache_guild(guild)
+            await self._cache_guild_invites(guild)
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild: discord.Guild):
-        await self._cache_guild(guild)
+        await self._cache_guild_invites(guild)
 
     @commands.Cog.listener()
     async def on_invite_create(self, invite: discord.Invite):
         if invite.guild:
-            self._cache.setdefault(invite.guild.id, {})[invite.code] = invite.uses or 0
+            self.invite_cache.setdefault(invite.guild.id, {})[invite.code] = invite.uses or 0
+
+    @commands.Cog.listener()
+    async def on_invite_delete(self, invite: discord.Invite):
+        if invite.guild and invite.guild.id in self.invite_cache:
+            self.invite_cache[invite.guild.id].pop(invite.code, None)
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         guild = member.guild
-        old = self._cache.get(guild.id, {})
+        old_invites = self.invite_cache.get(guild.id, {})
         try:
-            invites = await guild.invites()
-        except discord.Forbidden:
+            new_invites = await guild.invites()
+        except (discord.Forbidden, discord.HTTPException):
             return
 
-        new_cache: dict[str, int] = {}
-        for inv in invites:
-            uses = inv.uses or 0
-            new_cache[inv.code] = uses
-            if uses > old.get(inv.code, 0) and inv.inviter:
-                self.counts[guild.id][inv.inviter.id] += 1
-        self._cache[guild.id] = new_cache
+        used_inviter = None
+        for inv in new_invites:
+            old_uses = old_invites.get(inv.code, 0)
+            if (inv.uses or 0) > old_uses:
+                used_inviter = inv.inviter
+                break
 
-    async def _cache_guild(self, guild: discord.Guild):
-        try:
-            invites = await guild.invites()
-            self._cache[guild.id] = {inv.code: (inv.uses or 0) for inv in invites}
-            for inv in invites:
-                if inv.inviter and inv.uses and self.counts[guild.id][inv.inviter.id] == 0:
-                    self.counts[guild.id][inv.inviter.id] = inv.uses
-        except discord.Forbidden:
-            pass
+        self.invite_cache[guild.id] = {inv.code: (inv.uses or 0) for inv in new_invites}
 
-    def _invite_embed(self, guild: discord.Guild, target: discord.abc.User, requester: discord.abc.User) -> CodyEmbed:
-        n = self.counts[guild.id].get(target.id, 0)
-        return CodyEmbed(
-            title=f"{EMOJIS['link']} Invites",
-            description=f"{target.mention} has **`{n}`** invite(s) in **{guild.name}**.",
-            style="gold",
-            user=requester,
-            footer_text="Cody • Invite Tracker",
+        if not used_inviter:
+            return
+
+        s = self._get_user_stats(guild.id, used_inviter.id)
+        s["joined"] += 1
+        self.inviter_map.setdefault(guild.id, {})[member.id] = used_inviter.id
+
+        account_age = discord.utils.utcnow() - member.created_at
+        is_fake = account_age < datetime.timedelta(days=FAKE_ACCOUNT_DAYS)
+        is_rejoin = member.id in self.ever_left.get(guild.id, set())
+
+        if is_fake:
+            s["fake"] += 1
+        elif is_rejoin:
+            s["rejoin"] += 1
+        else:
+            s["real"] += 1
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member):
+        guild_id = member.guild.id
+        self.ever_left.setdefault(guild_id, set()).add(member.id)
+
+        inviter_id = self.inviter_map.get(guild_id, {}).pop(member.id, None)
+        if inviter_id:
+            s = self._get_user_stats(guild_id, inviter_id)
+            s["leaved"] += 1
+
+    def _build_invite_embed(self, target: discord.Member, author: discord.abc.User) -> CodyEmbed:
+        s = self._get_user_stats(target.guild.id, target.id)
+        joined = s["joined"]
+        real = s["real"]
+        fake = s["fake"]
+        rejoin = s["rejoin"]
+        leaved = s["leaved"]
+        total = max(0, real + rejoin - leaved)
+
+        desc = (
+            f"> {EMOJIS.get('arrow_white', '»')} **Joined:** `{joined}`\n"
+            f"> {EMOJIS.get('arrow_white', '»')} **Real:** `{real}`\n"
+            f"> {EMOJIS.get('arrow_white', '»')} **Fake:** `{fake}`\n"
+            f"> {EMOJIS.get('arrow_white', '»')} **Rejoin:** `{rejoin}`\n"
+            f"> {EMOJIS.get('arrow_white', '»')} **Leaved:** `{leaved}`\n"
+            f"> {EMOJIS.get('bullet', '•')} **Total:** `{total}`"
         )
 
-    def _lb_embed(self, guild: discord.Guild, user: discord.abc.User) -> CodyEmbed:
-        top = sorted(self.counts[guild.id].items(), key=lambda x: x[1], reverse=True)[:10]
-        desc = "\n".join(
-            f"{EMOJIS['trophy'] if i == 1 else EMOJIS['bullet']} **`#{i}`** <@{uid}> — **`{n}`** invites"
-            for i, (uid, n) in enumerate(top, start=1)
-        ) or f"{EMOJIS['clock']} No invites tracked yet."
-        return CodyEmbed(
-            title=f"{EMOJIS['link']} {guild.name} — Invite Leaderboard",
+        embed = CodyEmbed(
+            title=f"{EMOJIS.get('bot_badge', '📨')} Invites — {target.display_name}",
             description=desc,
             style="gold",
-            user=user,
-            footer_text="Cody • Top 10",
+            user=author,
+            footer_text="Cody • Live Invite Tracker",
         )
+        embed.set_thumbnail(url=target.display_avatar.url)
+        return embed
 
-    # ---------------- Invite Check ---------------- #
+    # ---------------- .i / i / .invites ---------------- #
 
-    @commands.command(name="invites", aliases=["i", "invite"])
+    @commands.command(name="i", aliases=["invite", "invites"], help="Show invite stats for a member.")
     @commands.guild_only()
     async def invite_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
         target = member or ctx.author
-        await ctx.reply(embed=self._invite_embed(ctx.guild, target, ctx.author), mention_author=False)
+        await ctx.reply(embed=self._build_invite_embed(target, ctx.author), mention_author=False)
 
-    @app_commands.command(name="invite", description="Check invite count for yourself or a member")
+    # ---------------- /invite ---------------- #
+
+    @app_commands.command(name="invite", description="Show invite stats (Joined, Real, Fake, Rejoin, Leaved, Total)")
     @app_commands.guild_only()
     async def invite_slash(self, interaction: discord.Interaction, member: discord.Member | None = None):
         target = member or interaction.user
-        await interaction.response.send_message(embed=self._invite_embed(interaction.guild, target, interaction.user))
-
-    # ---------------- Leaderboard ---------------- #
-
-    @commands.command(name="lbi")
-    @commands.guild_only()
-    async def lbi_prefix(self, ctx: commands.Context):
-        await ctx.reply(embed=self._lb_embed(ctx.guild, ctx.author), mention_author=False)
-
-    @app_commands.command(name="lbi", description="Show the server invite leaderboard")
-    @app_commands.guild_only()
-    async def lbi_slash(self, interaction: discord.Interaction):
-        await interaction.response.send_message(embed=self._lb_embed(interaction.guild, interaction.user))
-
-    # ---------------- Resets ---------------- #
-
-    @commands.command(name="rmi")
-    @commands.guild_only()
-    async def rmi_prefix(self, ctx: commands.Context):
-        self.counts[ctx.guild.id].pop(ctx.author.id, None)
-        await ctx.reply(embed=CodyEmbed.success("Reset your invite count to **`0`**.", ctx.author), mention_author=False)
-
-    @app_commands.command(name="rmi", description="Reset your own invite count")
-    @app_commands.guild_only()
-    async def rmi_slash(self, interaction: discord.Interaction):
-        self.counts[interaction.guild.id].pop(interaction.user.id, None)
-        await interaction.response.send_message(embed=CodyEmbed.success("Reset your invite count to **`0`**.", interaction.user))
-
-    @commands.command(name="ri")
-    @commands.guild_only()
-    async def ri_prefix(self, ctx: commands.Context, member: discord.Member):
-        if not _can_reset(ctx.author):
-            return await ctx.reply(embed=CodyEmbed.error("Manage Server permission required.", ctx.author), mention_author=False)
-        self.counts[ctx.guild.id].pop(member.id, None)
-        await ctx.reply(embed=CodyEmbed.success(f"Reset {member.mention}'s invite count to **`0`**.", ctx.author), mention_author=False)
-
-    @app_commands.command(name="ri", description="Reset a member's invite count (Admin)")
-    @app_commands.guild_only()
-    async def ri_slash(self, interaction: discord.Interaction, member: discord.Member):
-        if not _can_reset(interaction.user):
-            return await interaction.response.send_message(embed=CodyEmbed.error("Manage Server permission required.", interaction.user), ephemeral=True)
-        self.counts[interaction.guild.id].pop(member.id, None)
-        await interaction.response.send_message(embed=CodyEmbed.success(f"Reset {member.mention}'s invite count to **`0`**.", interaction.user))
-
-    @commands.command(name="rsi")
-    @commands.guild_only()
-    async def rsi_prefix(self, ctx: commands.Context):
-        if not _can_reset(ctx.author):
-            return await ctx.reply(embed=CodyEmbed.error("Manage Server permission required.", ctx.author), mention_author=False)
-        self.counts[ctx.guild.id].clear()
-        await ctx.reply(embed=CodyEmbed.success("Reset all server invite counts.", ctx.author), mention_author=False)
-
-    @app_commands.command(name="rsi", description="Reset all server invite counts (Admin)")
-    @app_commands.guild_only()
-    async def rsi_slash(self, interaction: discord.Interaction):
-        if not _can_reset(interaction.user):
-            return await interaction.response.send_message(embed=CodyEmbed.error("Manage Server permission required.", interaction.user), ephemeral=True)
-        self.counts[interaction.guild.id].clear()
-        await interaction.response.send_message(embed=CodyEmbed.success("Reset all server invite counts.", interaction.user))
+        await interaction.response.send_message(embed=self._build_invite_embed(target, interaction.user))
 
 
 async def setup(bot: commands.Bot):
