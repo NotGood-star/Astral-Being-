@@ -1,4 +1,4 @@
-import asyncio
+ import asyncio
 import traceback
 import discord
 from discord.ext import commands
@@ -48,7 +48,7 @@ class CodyBot(commands.Bot):
             "cogs.userinfo",
             "cogs.fun",
             "cogs.moderation",
-            "cogs.advent",
+            "cogs.music",
         ):
             await self.load_extension(ext)
             print(f"[Cogs] Loaded {ext}")
@@ -140,3 +140,4 @@ if __name__ == "__main__":
     except Exception:
         traceback.print_exc()
         raise
+         
