@@ -1,232 +1,263 @@
 import datetime
-import re
 import discord
 from discord import app_commands
 from discord.ext import commands
-from config import EMOJIS, OWNER_IDS
+
+from config import EMOJIS
 from utils.embeds import CodyEmbed
 
-_TIME_RE = re.compile(r"^(\d+)([smhd])$", re.IGNORECASE)
-_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
-
-def _parse_duration(raw: str | None, default: int = 600) -> int | None:
-    if not raw:
-        return default
-    m = _TIME_RE.match(raw.strip())
-    if not m:
+def _parse_duration(raw: str) -> datetime.timedelta | None:
+    """Parse durations like 10m, 2h, 1d, 30s into a timedelta."""
+    s = raw.strip().lower()
+    if len(s) < 2 or not s[:-1].isdigit():
         return None
-    return int(m.group(1)) * _UNITS[m.group(2).lower()]
-
-
-def _can_target(actor: discord.Member, target: discord.Member) -> str | None:
-    if target.id == actor.id:
-        return "You cannot moderate yourself."
-    if target.id == actor.guild.owner_id:
-        return "You cannot moderate the server owner."
-    if actor.id not in OWNER_IDS and actor.id != actor.guild.owner_id:
-        if target.top_role >= actor.top_role:
-            return "That member has a higher or equal role than you."
+    val = int(s[:-1])
+    unit = s[-1]
+    if unit == "s":
+        return datetime.timedelta(seconds=val)
+    if unit == "m":
+        return datetime.timedelta(minutes=val)
+    if unit == "h":
+        return datetime.timedelta(hours=val)
+    if unit == "d":
+        return datetime.timedelta(days=val)
     return None
 
 
-async def _get_or_create_jail_role(guild: discord.Guild) -> discord.Role:
-    role = discord.utils.get(guild.roles, name="Jailed")
-    if role is None:
-        role = await guild.create_role(
-            name="Jailed",
-            color=discord.Color.dark_gray(),
-            reason="Cody auto-created Jailed role",
+class NukeConfirmView(discord.ui.View):
+    def __init__(self, author_id: int, channel: discord.TextChannel):
+        super().__init__(timeout=30)
+        self.author_id = author_id
+        self.channel = channel
+
+    @discord.ui.button(label="Confirm Nuke", style=discord.ButtonStyle.danger, emoji="💣")
+    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.author_id:
+            return await interaction.response.send_message(
+                embed=CodyEmbed.error("Only the command author can confirm this nuke.", interaction.user),
+                ephemeral=True,
+            )
+
+        await interaction.response.defer()
+        pos = self.channel.position
+        category = self.channel.category
+        new_channel = await self.channel.clone(reason=f"Nuked by {interaction.user}")
+        await new_channel.edit(position=pos, category=category)
+        await self.channel.delete(reason=f"Nuked by {interaction.user}")
+
+        dot = EMOJIS.get("mod_dot", "•")
+        embed = CodyEmbed(
+            title=f"{dot} Channel Nuked",
+            description=(
+                f"> {dot} **Channel:** {new_channel.mention}\n"
+                f"> {dot} **By:** {interaction.user.mention}\n"
+                f"> {dot} All previous messages have been cleared."
+            ),
+            style="gold",
+            user=interaction.user,
+            footer_text="Cody • Moderation",
         )
-        for ch in guild.channels:
-            try:
-                await ch.set_permissions(role, send_messages=False, speak=False, add_reactions=False)
-            except discord.Forbidden:
-                pass
-    return role
+        await new_channel.send(embed=embed)
+        self.stop()
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.author_id:
+            return await interaction.response.send_message(
+                embed=CodyEmbed.error("Only the command author can cancel this.", interaction.user),
+                ephemeral=True,
+            )
+        await interaction.response.edit_message(
+            embed=CodyEmbed.warn("Channel nuke cancelled.", interaction.user),
+            view=None,
+        )
+        self.stop()
 
 
 class ModerationCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        # In-memory backup of removed role IDs: {guild_id: {user_id: [role_ids]}}
-        self._jailed_roles: dict[int, dict[int, list[int]]] = {}
 
-    def _action_embed(
-        self,
-        emoji_key: str,
-        action: str,
-        target: discord.abc.User,
-        mod: discord.abc.User,
-        reason: str,
-        extra: str | None = None,
-    ) -> CodyEmbed:
-        lines = [
-            f"> {EMOJIS['arrow_white']} **Member:** {target.mention} (`{target.id}`)",
-            f"> {EMOJIS['arrow_white']} **Moderator:** {mod.mention}",
-        ]
+    def _mod_embed(self, title: str, emoji_key: str, target: discord.abc.User, mod: discord.abc.User, reason: str, extra: str | None = None) -> CodyEmbed:
+        dot = EMOJIS.get("mod_dot", "•")
+        icon = EMOJIS.get(emoji_key, dot)
+        desc = (
+            f"> {dot} **Target:** {target.mention} (`{target.id}`)\n"
+            f"> {dot} **Moderator:** {mod.mention}\n"
+        )
         if extra:
-            lines.append(f"> {EMOJIS['clock']} **Duration:** {extra}")
-        lines.append(f"> {EMOJIS['bullet']} **Reason:** {reason}")
+            desc += f"> {dot} {extra}\n"
+        desc += f"> {dot} **Reason:** {reason}"
         return CodyEmbed(
-            title=f"{EMOJIS[emoji_key]} {action}",
-            description="\n".join(lines),
+            title=f"{icon} {title}",
+            description=desc,
             style="gold",
             user=mod,
             footer_text="Cody • Moderation",
         )
 
-    # ---------------- Ban ---------------- #
+    # ---------------- BAN ---------------- #
 
-    async def _do_ban(self, guild: discord.Guild, mod: discord.Member, member: discord.Member, reason: str):
-        err = _can_target(mod, member)
-        if err:
-            return CodyEmbed.error(err, mod)
-        try:
-            await member.ban(reason=f"{mod}: {reason}")
-        except discord.Forbidden:
-            return CodyEmbed.error("I don't have permission to ban that member.", mod)
-        return self._action_embed("ban", "Member Banned", member, mod, reason)
-
-    @commands.command(name="ban")
+    @commands.command(name="ban", aliases=["hackban"], help="Ban a user from the server.")
     @commands.guild_only()
     @commands.has_permissions(ban_members=True)
+    @commands.bot_has_permissions(ban_members=True)
     async def ban_prefix(self, ctx: commands.Context, member: discord.Member, *, reason: str = "No reason provided"):
-        await ctx.reply(embed=await self._do_ban(ctx.guild, ctx.author, member, reason), mention_author=False)
+        await member.ban(reason=f"{ctx.author}: {reason}")
+        await ctx.reply(embed=self._mod_embed("Member Banned", "ban", member, ctx.author, reason), mention_author=False)
 
-    @app_commands.command(name="ban", description="Ban a member from the server")
+    @app_commands.command(name="ban", description="Ban a user from the server")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(ban_members=True)
     async def ban_slash(self, interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
-        await interaction.response.send_message(embed=await self._do_ban(interaction.guild, interaction.user, member, reason))
+        await member.ban(reason=f"{interaction.user}: {reason}")
+        await interaction.response.send_message(embed=self._mod_embed("Member Banned", "ban", member, interaction.user, reason))
 
-    # ---------------- Kick ---------------- #
+    # ---------------- KICK ---------------- #
 
-    async def _do_kick(self, guild: discord.Guild, mod: discord.Member, member: discord.Member, reason: str):
-        err = _can_target(mod, member)
-        if err:
-            return CodyEmbed.error(err, mod)
-        try:
-            await member.kick(reason=f"{mod}: {reason}")
-        except discord.Forbidden:
-            return CodyEmbed.error("I don't have permission to kick that member.", mod)
-        return self._action_embed("kick", "Member Kicked", member, mod, reason)
-
-    @commands.command(name="kick")
+    @commands.command(name="kick", help="Kick a member from the server.")
     @commands.guild_only()
     @commands.has_permissions(kick_members=True)
+    @commands.bot_has_permissions(kick_members=True)
     async def kick_prefix(self, ctx: commands.Context, member: discord.Member, *, reason: str = "No reason provided"):
-        await ctx.reply(embed=await self._do_kick(ctx.guild, ctx.author, member, reason), mention_author=False)
+        await member.kick(reason=f"{ctx.author}: {reason}")
+        await ctx.reply(embed=self._mod_embed("Member Kicked", "kick", member, ctx.author, reason), mention_author=False)
 
     @app_commands.command(name="kick", description="Kick a member from the server")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(kick_members=True)
     async def kick_slash(self, interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
-        await interaction.response.send_message(embed=await self._do_kick(interaction.guild, interaction.user, member, reason))
+        await member.kick(reason=f"{interaction.user}: {reason}")
+        await interaction.response.send_message(embed=self._mod_embed("Member Kicked", "kick", member, interaction.user, reason))
 
-    # ---------------- Mute / Timeout ---------------- #
+    # ---------------- TIMEOUT / MUTE ---------------- #
 
-    async def _do_timeout(
-        self,
-        emoji_key: str,
-        label: str,
-        mod: discord.Member,
-        member: discord.Member,
-        duration: str | None,
-        reason: str,
-    ):
-        err = _can_target(mod, member)
-        if err:
-            return CodyEmbed.error(err, mod)
-        secs = _parse_duration(duration, default=600)
-        if secs is None or secs <= 0 or secs > 2419200:
-            return CodyEmbed.error("Invalid duration. Use e.g. `30s`, `10m`, `2h`, `7d` (max `28d`).", mod)
-        until = discord.utils.utcnow() + datetime.timedelta(seconds=secs)
-        try:
-            await member.timeout(until, reason=f"{mod}: {reason}")
-        except discord.Forbidden:
-            return CodyEmbed.error("I don't have permission to timeout/mute that member.", mod)
-        return self._action_embed(emoji_key, label, member, mod, reason, extra=duration or "10m")
-
-    @commands.command(name="mute")
+    @commands.command(name="timeout", aliases=["mute"], help="Timeout/mute a member (e.g. 10m, 1h, 1d).")
     @commands.guild_only()
     @commands.has_permissions(moderate_members=True)
-    async def mute_prefix(self, ctx: commands.Context, member: discord.Member, duration: str = "10m", *, reason: str = "No reason provided"):
-        await ctx.reply(embed=await self._do_timeout("mute", "Member Muted", ctx.author, member, duration, reason), mention_author=False)
-
-    @app_commands.command(name="mute", description="Mute (timeout) a member")
-    @app_commands.guild_only()
-    @app_commands.checks.has_permissions(moderate_members=True)
-    async def mute_slash(self, interaction: discord.Interaction, member: discord.Member, duration: str = "10m", reason: str = "No reason provided"):
-        await interaction.response.send_message(embed=await self._do_timeout("mute", "Member Muted", interaction.user, member, duration, reason))
-
-    @commands.command(name="timeout", aliases=["to"])
-    @commands.guild_only()
-    @commands.has_permissions(moderate_members=True)
+    @commands.bot_has_permissions(moderate_members=True)
     async def timeout_prefix(self, ctx: commands.Context, member: discord.Member, duration: str = "10m", *, reason: str = "No reason provided"):
-        await ctx.reply(embed=await self._do_timeout("timeout", "Member Timed Out", ctx.author, member, duration, reason), mention_author=False)
+        delta = _parse_duration(duration)
+        if not delta:
+            return await ctx.reply(
+                embed=CodyEmbed.error("Invalid duration. Use formats like `30s`, `10m`, `2h`, `1d`.", ctx.author),
+                mention_author=False,
+            )
+        await member.timeout(delta, reason=f"{ctx.author}: {reason}")
+        await ctx.reply(
+            embed=self._mod_embed("Member Timed Out", "timeout", member, ctx.author, reason, extra=f"**Duration:** `{duration}`"),
+            mention_author=False,
+        )
 
-    @app_commands.command(name="timeout", description="Timeout a member for a set duration")
+    @app_commands.command(name="timeout", description="Timeout a member (e.g. 10m, 1h, 1d)")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(moderate_members=True)
     async def timeout_slash(self, interaction: discord.Interaction, member: discord.Member, duration: str = "10m", reason: str = "No reason provided"):
-        await interaction.response.send_message(embed=await self._do_timeout("timeout", "Member Timed Out", interaction.user, member, duration, reason))
+        delta = _parse_duration(duration)
+        if not delta:
+            return await interaction.response.send_message(
+                embed=CodyEmbed.error("Invalid duration. Use formats like `30s`, `10m`, `2h`, `1d`.", interaction.user),
+                ephemeral=True,
+            )
+        await member.timeout(delta, reason=f"{interaction.user}: {reason}")
+        await interaction.response.send_message(
+            embed=self._mod_embed("Member Timed Out", "timeout", member, interaction.user, reason, extra=f"**Duration:** `{duration}`")
+        )
 
-    # ---------------- Jail / Unjail ---------------- #
+    @app_commands.command(name="mute", description="Mute (timeout) a member (e.g. 10m, 1h, 1d)")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(moderate_members=True)
+    async def mute_slash(self, interaction: discord.Interaction, member: discord.Member, duration: str = "10m", reason: str = "No reason provided"):
+        delta = _parse_duration(duration)
+        if not delta:
+            return await interaction.response.send_message(
+                embed=CodyEmbed.error("Invalid duration. Use formats like `30s`, `10m`, `2h`, `1d`.", interaction.user),
+                ephemeral=True,
+            )
+        await member.timeout(delta, reason=f"{interaction.user}: {reason}")
+        await interaction.response.send_message(
+            embed=self._mod_embed("Member Muted", "mute", member, interaction.user, reason, extra=f"**Duration:** `{duration}`")
+        )
 
-    async def _do_jail(self, guild: discord.Guild, mod: discord.Member, member: discord.Member, reason: str):
-        err = _can_target(mod, member)
-        if err:
-            return CodyEmbed.error(err, mod)
-        try:
-            jail_role = await _get_or_create_jail_role(guild)
-            if jail_role in member.roles:
-                return CodyEmbed.warn(f"{member.mention} is already jailed.", mod)
-            removable = [r for r in member.roles[1:] if r.is_assignable()]
-            self._jailed_roles.setdefault(guild.id, {})[member.id] = [r.id for r in removable]
-            await member.remove_roles(*removable, reason=f"Jailed by {mod}: {reason}")
-            await member.add_roles(jail_role, reason=f"Jailed by {mod}: {reason}")
-        except discord.Forbidden:
-            return CodyEmbed.error("I need `Manage Roles` (and a role above the target) to jail.", mod)
-        return self._action_embed("jail", "Member Jailed", member, mod, reason)
+    # ---------------- JAIL / UNJAIL ---------------- #
 
-    async def _do_unjail(self, guild: discord.Guild, mod: discord.Member, member: discord.Member, reason: str):
-        jail_role = discord.utils.get(guild.roles, name="Jailed")
-        if not jail_role or jail_role not in member.roles:
-            return CodyEmbed.warn(f"{member.mention} is not jailed.", mod)
-        try:
-            await member.remove_roles(jail_role, reason=f"Unjailed by {mod}: {reason}")
-            saved_ids = self._jailed_roles.setdefault(guild.id, {}).pop(member.id, [])
-            to_restore = [r for rid in saved_ids if (r := guild.get_role(rid)) and r.is_assignable()]
-            if to_restore:
-                await member.add_roles(*to_restore, reason=f"Unjailed by {mod}: {reason}")
-        except discord.Forbidden:
-            return CodyEmbed.error("I don't have permission to unjail that member.", mod)
-        return self._action_embed("mod_dot", "Member Unjailed", member, mod, reason)
+    async def _get_or_create_jail_role(self, guild: discord.Guild) -> discord.Role:
+        role = discord.utils.get(guild.roles, name="Jailed")
+        if not role:
+            role = await guild.create_role(name="Jailed", reason="Cody auto-created Jailed role")
+            for ch in guild.channels:
+                try:
+                    await ch.set_permissions(role, send_messages=False, speak=False, add_reactions=False)
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
+        return role
 
-    @commands.command(name="jail")
+    @commands.command(name="jail", help="Assign the Jailed role to a member.")
     @commands.guild_only()
     @commands.has_permissions(manage_roles=True)
+    @commands.bot_has_permissions(manage_roles=True)
     async def jail_prefix(self, ctx: commands.Context, member: discord.Member, *, reason: str = "No reason provided"):
-        await ctx.reply(embed=await self._do_jail(ctx.guild, ctx.author, member, reason), mention_author=False)
+        role = await self._get_or_create_jail_role(ctx.guild)
+        await member.add_roles(role, reason=f"{ctx.author}: {reason}")
+        await ctx.reply(embed=self._mod_embed("Member Jailed", "jail", member, ctx.author, reason), mention_author=False)
 
-    @app_commands.command(name="jail", description="Jail a member and strip their roles")
+    @app_commands.command(name="jail", description="Assign the Jailed role to a member")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_roles=True)
     async def jail_slash(self, interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
-        await interaction.response.send_message(embed=await self._do_jail(interaction.guild, interaction.user, member, reason))
+        role = await self._get_or_create_jail_role(interaction.guild)
+        await member.add_roles(role, reason=f"{interaction.user}: {reason}")
+        await interaction.response.send_message(embed=self._mod_embed("Member Jailed", "jail", member, interaction.user, reason))
 
-    @commands.command(name="unjail")
+    @commands.command(name="unjail", help="Remove the Jailed role from a member.")
     @commands.guild_only()
     @commands.has_permissions(manage_roles=True)
-    async def unjail_prefix(self, ctx: commands.Context, member: discord.Member, *, reason: str = "No reason provided"):
-        await ctx.reply(embed=await self._do_unjail(ctx.guild, ctx.author, member, reason), mention_author=False)
+    @commands.bot_has_permissions(manage_roles=True)
+    async def unjail_prefix(self, ctx: commands.Context, member: discord.Member, *, reason: str = "Released"):
+        role = discord.utils.get(ctx.guild.roles, name="Jailed")
+        if not role or role not in member.roles:
+            return await ctx.reply(embed=CodyEmbed.warn(f"{member.mention} is not jailed.", ctx.author), mention_author=False)
+        await member.remove_roles(role, reason=f"{ctx.author}: {reason}")
+        await ctx.reply(embed=self._mod_embed("Member Unjailed", "mod_dot", member, ctx.author, reason), mention_author=False)
 
-    @app_commands.command(name="unjail", description="Unjail a member and restore their roles")
+    @app_commands.command(name="unjail", description="Remove the Jailed role from a member")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_roles=True)
-    async def unjail_slash(self, interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
-        await interaction.response.send_message(embed=await self._do_unjail(interaction.guild, interaction.user, member, reason))
+    async def unjail_slash(self, interaction: discord.Interaction, member: discord.Member, reason: str = "Released"):
+        role = discord.utils.get(interaction.guild.roles, name="Jailed")
+        if not role or role not in member.roles:
+            return await interaction.response.send_message(embed=CodyEmbed.warn(f"{member.mention} is not jailed.", interaction.user))
+        await member.remove_roles(role, reason=f"{interaction.user}: {reason}")
+        await interaction.response.send_message(embed=self._mod_embed("Member Unjailed", "mod_dot", member, interaction.user, reason))
+
+    # ---------------- NUKE ---------------- #
+
+    @commands.command(name="nuke", help="Clone and delete the current channel to wipe all messages.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_channels=True)
+    @commands.bot_has_permissions(manage_channels=True)
+    async def nuke_prefix(self, ctx: commands.Context):
+        embed = CodyEmbed.warn(
+            f"Are you sure you want to **nuke** {ctx.channel.mention}?\n"
+            f"This will delete **all messages** and recreate the channel.",
+            ctx.author,
+        )
+        await ctx.reply(embed=embed, view=NukeConfirmView(ctx.author.id, ctx.channel), mention_author=False)
+
+    @app_commands.command(name="nuke", description="Clone and delete the current channel to wipe all messages")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_channels=True)
+    async def nuke_slash(self, interaction: discord.Interaction):
+        embed = CodyEmbed.warn(
+            f"Are you sure you want to **nuke** {interaction.channel.mention}?\n"
+            f"This will delete **all messages** and recreate the channel.",
+            interaction.user,
+        )
+        await interaction.response.send_message(
+            embed=embed,
+            view=NukeConfirmView(interaction.user.id, interaction.channel),
+        )
 
 
 async def setup(bot: commands.Bot):
