@@ -1,4 +1,5 @@
 import asyncio
+import shutil
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -7,7 +8,16 @@ import yt_dlp
 from config import EMOJIS
 from utils.embeds import CodyEmbed
 
-YTDL_OPTIONS = {
+SC_YTDL_OPTIONS = {
+    "format": "bestaudio/best",
+    "noplaylist": True,
+    "quiet": True,
+    "no_warnings": True,
+    "default_search": "scsearch1",
+    "source_address": "0.0.0.0",
+}
+
+YT_YTDL_OPTIONS = {
     "format": "bestaudio/best",
     "noplaylist": True,
     "quiet": True,
@@ -26,35 +36,59 @@ FFMPEG_OPTIONS = {
     "options": "-vn",
 }
 
-ytdl = yt_dlp.YoutubeDL(YTDL_OPTIONS)
+sc_ydl = yt_dlp.YoutubeDL(SC_YTDL_OPTIONS)
+yt_ydl = yt_dlp.YoutubeDL(YT_YTDL_OPTIONS)
+
+
+def _extract_with(ydl: yt_dlp.YoutubeDL, target: str) -> dict | None:
+    info = ydl.extract_info(target, download=False)
+    if not info:
+        return None
+    if "entries" in info:
+        entries = [e for e in info["entries"] if e]
+        if not entries:
+            return None
+        info = entries[0]
+    stream_url = info.get("url")
+    if not stream_url:
+        return None
+    return {
+        "title": info.get("title", "Unknown Track"),
+        "url": stream_url,
+        "webpage_url": info.get("webpage_url", ""),
+        "duration": info.get("duration", 0),
+        "thumbnail": info.get("thumbnail"),
+    }
 
 
 def _extract_info(query: str) -> dict:
-    # Direct URL: try it directly first; text search: SoundCloud first to avoid Render YouTube IP blocks
     is_url = query.startswith("http://") or query.startswith("https://")
-    candidates = [query] if is_url else [f"scsearch1:{query}", f"ytsearch1:{query}"]
+    is_yt_url = is_url and ("youtube.com" in query or "youtu.be" in query)
+
+    attempts: list[tuple[yt_dlp.YoutubeDL, str, str]] = []
+    if is_url:
+        if is_yt_url:
+            attempts.append((yt_ydl, query, "YouTube URL"))
+        else:
+            attempts.append((sc_ydl, query, "Direct URL"))
+    else:
+        # Text searches always hit isolated SoundCloud first to avoid Render's YouTube IP blocks
+        attempts.append((sc_ydl, f"scsearch1:{query}", "SoundCloud"))
+        attempts.append((yt_ydl, f"ytsearch1:{query}", "YouTube"))
 
     last_error = None
-    for candidate in candidates:
+    for ydl, target, source_name in attempts:
         try:
-            info = ytdl.extract_info(candidate, download=False)
-            if "entries" in info:
-                entries = [e for e in info["entries"] if e]
-                if not entries:
-                    continue
-                info = entries[0]
-            return {
-                "title": info.get("title", "Unknown Track"),
-                "url": info["url"],
-                "webpage_url": info.get("webpage_url", ""),
-                "duration": info.get("duration", 0),
-                "thumbnail": info.get("thumbnail"),
-            }
+            track = _extract_with(ydl, target)
+            if track:
+                track["source"] = source_name
+                return track
         except Exception as e:
+            print(f"[Music] {source_name} extraction failed for '{query}': {e}")
             last_error = e
             continue
 
-    raise last_error or RuntimeError("Could not find a playable stream for that query.")
+    raise last_error or RuntimeError("No playable audio stream found for that query.")
 
 
 def _fmt_duration(seconds: int | None) -> str:
@@ -85,11 +119,20 @@ class MusicCog(commands.Cog):
 
         track = queue.pop(0)
         self.now_playing[guild.id] = track
-        source = discord.FFmpegPCMAudio(track["url"], **FFMPEG_OPTIONS)
-        vc.play(
-            source,
-            after=lambda err: print(f"[Music] Player error: {err}") if err else self._play_next(guild),
-        )
+
+        try:
+            source = discord.FFmpegPCMAudio(track["url"], **FFMPEG_OPTIONS)
+        except Exception as e:
+            print(f"[Music] FFmpeg init error: {e}")
+            self.now_playing.pop(guild.id, None)
+            return
+
+        def _after_play(err):
+            if err:
+                print(f"[Music] Player error: {err}")
+            self.bot.loop.call_soon_threadsafe(self._play_next, guild)
+
+        vc.play(source, after=_after_play)
 
     async def _ensure_voice(self, guild: discord.Guild, member: discord.Member) -> discord.VoiceClient | str:
         if not member.voice or not member.voice.channel:
@@ -103,22 +146,41 @@ class MusicCog(commands.Cog):
         return vc
 
     async def _handle_play(self, guild: discord.Guild, user: discord.Member, query: str) -> CodyEmbed:
+        if not shutil.which("ffmpeg"):
+            return CodyEmbed.error(
+                "`ffmpeg` is not installed on this server.\n"
+                "Switch Render to **Docker** runtime with `ffmpeg` installed in your `Dockerfile` to enable audio playback.",
+                user,
+            )
+
         vc = await self._ensure_voice(guild, user)
         if isinstance(vc, str):
             return CodyEmbed.error(vc, user)
 
         loop = asyncio.get_running_loop()
-        track = await loop.run_in_executor(None, _extract_info, query)
-        track["requester"] = user.mention
+        try:
+            track = await loop.run_in_executor(None, _extract_info, query)
+        except Exception as e:
+            msg = str(e)
+            if "Video unavailable" in msg or "Sign in to confirm" in msg:
+                return CodyEmbed.error(
+                    "YouTube blocked this URL from Render's IP.\n"
+                    "Try searching by **song name** instead (e.g. `.play What About Me`) so Cody uses SoundCloud.",
+                    user,
+                )
+            return CodyEmbed.error(f"Could not play that track:\n`{msg[:200]}`", user)
 
+        track["requester"] = user.mention
         dot = EMOJIS.get("mod_dot", "•")
+        source_tag = track.get("source", "Audio")
+
         if vc.is_playing() or vc.is_paused():
             self.queues.setdefault(guild.id, []).append(track)
             embed = CodyEmbed(
                 title=f"{dot} Added to Queue",
                 description=(
                     f"> {dot} **Track:** [{track['title']}]({track['webpage_url']})\n"
-                    f"> {dot} **Duration:** `{_fmt_duration(track['duration'])}`\n"
+                    f"> {dot} **Duration:** `{_fmt_duration(track['duration'])}` • `{source_tag}`\n"
                     f"> {dot} **Requested by:** {user.mention}\n"
                     f"> {dot} **Position:** `#{len(self.queues[guild.id])}`"
                 ),
@@ -133,7 +195,7 @@ class MusicCog(commands.Cog):
                 title=f"{dot} Now Playing",
                 description=(
                     f"> {dot} **Track:** [{track['title']}]({track['webpage_url']})\n"
-                    f"> {dot} **Duration:** `{_fmt_duration(track['duration'])}`\n"
+                    f"> {dot} **Duration:** `{_fmt_duration(track['duration'])}` • `{source_tag}`\n"
                     f"> {dot} **Requested by:** {user.mention}"
                 ),
                 style="gold",
