@@ -12,8 +12,13 @@ YTDL_OPTIONS = {
     "noplaylist": True,
     "quiet": True,
     "no_warnings": True,
-    "default_search": "ytsearch",
+    "default_search": "ytsearch1",
     "source_address": "0.0.0.0",
+    "extractor_args": {
+        "youtube": {
+            "player_client": ["default", "web_embedded"],
+        }
+    },
 }
 
 FFMPEG_OPTIONS = {
@@ -25,16 +30,31 @@ ytdl = yt_dlp.YoutubeDL(YTDL_OPTIONS)
 
 
 def _extract_info(query: str) -> dict:
-    info = ytdl.extract_info(query, download=False)
-    if "entries" in info:
-        info = info["entries"][0]
-    return {
-        "title": info.get("title", "Unknown Track"),
-        "url": info["url"],
-        "webpage_url": info.get("webpage_url", ""),
-        "duration": info.get("duration", 0),
-        "thumbnail": info.get("thumbnail"),
-    }
+    # Direct URL: try it directly first; text search: SoundCloud first to avoid Render YouTube IP blocks
+    is_url = query.startswith("http://") or query.startswith("https://")
+    candidates = [query] if is_url else [f"scsearch1:{query}", f"ytsearch1:{query}"]
+
+    last_error = None
+    for candidate in candidates:
+        try:
+            info = ytdl.extract_info(candidate, download=False)
+            if "entries" in info:
+                entries = [e for e in info["entries"] if e]
+                if not entries:
+                    continue
+                info = entries[0]
+            return {
+                "title": info.get("title", "Unknown Track"),
+                "url": info["url"],
+                "webpage_url": info.get("webpage_url", ""),
+                "duration": info.get("duration", 0),
+                "thumbnail": info.get("thumbnail"),
+            }
+        except Exception as e:
+            last_error = e
+            continue
+
+    raise last_error or RuntimeError("Could not find a playable stream for that query.")
 
 
 def _fmt_duration(seconds: int | None) -> str:
@@ -127,14 +147,14 @@ class MusicCog(commands.Cog):
 
     # ---------------- PLAY ---------------- #
 
-    @commands.command(name="play", aliases=["p"], help="Play a song from YouTube or search query.")
+    @commands.command(name="play", aliases=["p"], help="Play a song by name or URL.")
     @commands.guild_only()
     async def play_prefix(self, ctx: commands.Context, *, query: str):
         async with ctx.typing():
             embed = await self._handle_play(ctx.guild, ctx.author, query)
         await ctx.reply(embed=embed, mention_author=False)
 
-    @app_commands.command(name="play", description="Play a song from YouTube or search query")
+    @app_commands.command(name="play", description="Play a song by name or URL")
     @app_commands.guild_only()
     async def play_slash(self, interaction: discord.Interaction, query: str):
         await interaction.response.defer()
